@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "sonicforge": { "command": "node", "args": ["--import", "tsx", "mcp/index.ts"] }
+  }
+}

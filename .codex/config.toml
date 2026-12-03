@@ -1,0 +1,3 @@
+[mcp_servers.sonicforge]
+command = "node"
+args = ["--import", "tsx", "mcp/index.ts"]

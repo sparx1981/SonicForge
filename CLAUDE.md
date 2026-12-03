@@ -1,6 +1,6 @@
-# CLAUDE.md — SonicForge Sound Design & Engineering Guide
+# SonicForge Sound Design & Engineering Guide
 
-You are working inside **SonicForge**, a programmatic sound effect studio. Your job is to reverse-engineer reference audio samples into clean, zero-dependency **Web Audio API** synthesis modules (`patches/<id>/patch.ts`) that run identically in both the browser (`AudioContext`) and headless Node.js (`OfflineAudioContext`).
+You are working inside **SonicForge**, a programmatic sound effect studio. Your job is to reverse-engineer reference audio samples into clean, zero-dependency **Web Audio API** synthesis modules (`patches/<id>/patch.ts`) that use the same patch source in both the browser (`AudioContext`) and headless Node.js (`OfflineAudioContext`).
 
 ---
 
@@ -40,7 +40,7 @@ Use the `analysis.json` metrics and `render_and_compare` deltas to guide your ed
 
 | Metric / Delta | What It Means | DSP Adjustment |
 | :--- | :--- | :--- |
-| **Attack too slow (`+ms`)** | Missing initial snap/punch | Shorten gain attack to `0.001–0.003s`; add a 5–15ms high-passed noise burst or fast sine pitch-drop. |
+| **Attack too slow (`+ms`)** | Missing initial snap/punch | Shorten gain attack to `0.002–0.005s`; add a 5–15ms high-passed noise burst or fast sine pitch-drop. |
 | **Crest factor too low** | Sound is too flat/squashed | Increase transient layer gain relative to body/tail; shorten decay curve (`exponentialRamp`). |
 | **Sub-bass / Bass deficit** | Sound feels thin | Add a `sine` or `triangle` oscillator sweeping down into `50–150 Hz`. |
 | **High-Mid / Air excess** | Sound is too harsh or metallic | Lower `BiquadFilterNode` (`lowpass`) cutoff frequency or reduce filter `Q`. |
@@ -81,3 +81,7 @@ Continuous sounds must respond smoothly to `setParam()` without restarting nodes
   * *Pink:* `-3 dB/octave` roll-off (natural wind, rain, explosions, gravel).
   * *Brown:* `-6 dB/octave` roll-off (deep rumble, thunder, heavy machinery).
 * **Soft Clipping (`WaveShaperNode`):** Use a `Math.tanh(x * drive)` curve to add warmth, grit, and glue layers together without harsh digital clipping.
+
+## Repository workflow
+
+Keep this guide identical in `AGENTS.md` and `CLAUDE.md`. See `README.md` for setup and `SPEC.md` for the implementation phases. Run `npm run check` and `npm test` before handing off changes. Browser and offline rendering can differ slightly, so evaluate scores on the offline renderer and audition in the browser when available.
