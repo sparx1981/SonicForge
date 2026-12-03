@@ -7,3 +7,5 @@ export const automation = z.array(z.object({
 })).max(500).optional();
 export const target = z.enum(['web', 'android-oneshot', 'android-parametric']);
 export const variations = z.number().int().min(1).max(16).optional();
+
+export const initialParams = z.record(z.string(), z.number()).optional();

@@ -10,7 +10,7 @@ import { decode, download, ffmpeg, maxDurationSec, maxInputBytes, normalize, sam
 import type { AutomationPoint, Patch, PCM, SoundMode } from './types.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const patches = resolve(process.env.SONICFORGE_PATCHES ?? join(root, 'patches'));
+export const patches = resolve(process.env.SONICFORGE_PATCHES ?? join(root, 'patches'));
 const exportsDir = resolve(process.env.SONICFORGE_EXPORTS ?? join(root, 'exports'));
 
 function patchFolder(id: string) {
@@ -52,7 +52,7 @@ function serialize<T>(id: string, operation: () => Promise<T>) {
 const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n';
 const readJson = async (file: string) => JSON.parse(await readFile(file, 'utf8'));
 
-async function bundle(id: string) {
+export async function bundle(id: string) {
   const result = await build({
     entryPoints: [join(patchFolder(id), 'patch.ts')], bundle: true, write: false,
     format: 'esm', platform: 'browser', target: 'es2022', logLevel: 'silent',
@@ -72,22 +72,94 @@ async function loadPatch(id: string): Promise<Patch> {
   return patch;
 }
 
+async function referenceFile(folder: string) {
+  const uploaded = join(folder, 'reference.wav');
+  if (await exists(uploaded)) return uploaded;
+  const demo = join(folder, 'demo.wav');
+  return (await exists(demo)) ? demo : undefined;
+}
+
+async function readReference(folder: string): Promise<ReturnType<typeof analyze>> {
+  const path = await referenceFile(folder);
+  if (!path) throw Object.assign(new Error('Add a reference audio file first.'), { code: 'ENOENT' });
+  const cache = join(folder, 'analysis.json');
+  return path.endsWith('reference.wav') && await exists(cache)
+    ? readJson(cache)
+    : analyze(await decode(path));
+}
+
+export async function studioPatch(id: string) {
+  return serialize(id, async () => {
+    const folder = patchFolder(id);
+    const reference = await referenceFile(folder);
+    const metaFile = join(folder, 'meta.json');
+    const patchFile = join(folder, 'patch.ts');
+    const comparison = join(folder, 'comparison.json');
+    const hasPatch = await exists(patchFile);
+    let error: string | undefined;
+    let metadata = await exists(metaFile) ? await readJson(metaFile) : { id, name: id, mode: 'one-shot' };
+    if (hasPatch) {
+      try {
+        metadata = (await loadPatch(id)).metadata;
+      } catch (cause) {
+        error = cause instanceof Error ? cause.message : String(cause);
+      }
+    }
+    if (!hasPatch && !reference && !await exists(metaFile)) {
+      throw Object.assign(new Error('Patch was not found.'), { code: 'ENOENT' });
+    }
+    return {
+      metadata, hasPatch, patchError: error,
+      demo: reference?.endsWith('demo.wav') ?? false,
+      reference: reference ? await readReference(folder) : null,
+      comparison: await isComparisonCurrent(comparison, patchFile) ? await readJson(comparison) : null,
+    };
+  });
+}
+
+export function studioAudio(id: string, source: 'reference' | 'preview') {
+  return serialize(id, async () => {
+    const folder = patchFolder(id);
+    if (source === 'reference') return referenceFile(folder);
+    const preview = join(folder, 'preview.wav');
+    return (await exists(preview)) ? preview : undefined;
+  });
+}
+
+export function exportAsset(id: string, target: ExportTarget, run: string, file: string) {
+  if (!/^export-[a-zA-Z0-9]+$/.test(run) || !/^[a-zA-Z0-9_-]+\.(?:wav|ogg|ts|js|json)$/.test(file)) {
+    throw Object.assign(new Error('Export file was not found.'), { code: 'ENOENT' });
+  }
+  patchFolder(id);
+  return join(exportsDir, id, target, run, file);
+}
+
+async function isComparisonCurrent(comparison: string, patch: string) {
+  if (!await exists(comparison) || !await exists(patch)) return false;
+  return (await stat(comparison)).mtimeMs >= (await stat(patch)).mtimeMs;
+}
+
 export async function listPatches() {
   await mkdir(patches, { recursive: true });
   const entries = await readdir(patches, { withFileTypes: true });
-  return Promise.all(entries.filter(entry => entry.isDirectory()).map(async ({ name: id }) => {
+  const library = await Promise.all(entries.filter(entry => entry.isDirectory() && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry.name) && entry.name.length <= 80).map(async ({ name: id }) => {
     const folder = patchFolder(id);
     const metaFile = join(folder, 'meta.json');
     const comparison = join(folder, 'comparison.json');
-    const meta = await exists(metaFile) ? await readJson(metaFile) : (await loadPatch(id)).metadata;
+    const patchFile = join(folder, 'patch.ts');
+    const hasPatch = await exists(patchFile);
+    if (!hasPatch && !await exists(metaFile)) return null;
+    const meta = await exists(metaFile) ? await readJson(metaFile) :
+      await loadPatch(id).then(patch => patch.metadata, () => ({ name: id, mode: 'one-shot' }));
     return {
-      ...meta, id, score: await exists(comparison) ? (await readJson(comparison)).score : null,
-      hasReference: await exists(join(folder, 'reference.wav')), hasPatch: await exists(join(folder, 'patch.ts')),
+      ...meta, id, score: await isComparisonCurrent(comparison, patchFile) ? (await readJson(comparison)).score : null,
+      hasReference: Boolean(await referenceFile(folder)), hasPatch,
     };
   }));
+  return library.filter(patch => patch !== null);
 }
 
-export function ingestReference(id: string, mode: SoundMode, source: string, displayName?: string) {
+export function ingestReference(id: string, mode: SoundMode, source: string) {
   const folder = patchFolder(id);
   return serialize(id, async () => {
     const temp = await mkdtemp(join(tmpdir(), 'sonicforge-'));
@@ -108,7 +180,7 @@ export function ingestReference(id: string, mode: SoundMode, source: string, dis
       const reference = join(folder, 'reference.wav');
       const analysis = analyze(pcm);
       await mkdir(folder, { recursive: true });
-      await atomicWrite(metaFile, json({ id, name: previous?.name ?? displayName ?? id, mode }));
+      await atomicWrite(metaFile, json({ id, name: previous?.name ?? id, mode }));
       await atomicWrite(reference, wav(pcm));
       await rm(join(folder, 'comparison.json'), { force: true });
       await rm(join(folder, 'preview.wav'), { force: true });
@@ -121,7 +193,7 @@ export function ingestReference(id: string, mode: SoundMode, source: string, dis
 }
 
 export async function getReferenceAnalysis(id: string) {
-  return serialize(id, async () => readJson(join(patchFolder(id), 'analysis.json')) as Promise<ReturnType<typeof analyze>>);
+  return serialize(id, async () => readReference(patchFolder(id)));
 }
 
 export async function render(patch: Patch, initial: Record<string, number> = {}, automation: AutomationPoint[] = []): Promise<PCM> {
@@ -161,14 +233,14 @@ export async function render(patch: Patch, initial: Record<string, number> = {},
   return { sampleRate, channels: [buffer.getChannelData(0), buffer.getChannelData(1)] };
 }
 
-export function renderAndCompare(id: string, automation?: AutomationPoint[]) {
+export function renderAndCompare(id: string, automation?: AutomationPoint[], initial?: Record<string, number>) {
   return serialize(id, async () => {
     const folder = patchFolder(id);
-    const reference = await readJson(join(folder, 'analysis.json'));
-    const pcm = await render(await loadPatch(id), {}, automation);
+    const reference = await readReference(folder);
+    const pcm = await render(await loadPatch(id), initial, automation);
     const synthesis = analyze(pcm);
     const preview = join(folder, 'preview.wav');
-    const result = { ...compare(reference, synthesis), preview, synthesis };
+    const result = { ...compare(reference, synthesis), preview, synthesis, automationCount: automation?.length ?? 0 };
     await atomicWrite(preview, wav(pcm));
     await atomicWrite(join(folder, 'comparison.json'), json(result));
     return result;

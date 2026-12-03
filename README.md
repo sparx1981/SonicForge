@@ -1,6 +1,6 @@
 # SonicForge
 
-SonicForge is a local sound-design engine for building zero-dependency Web Audio patches from reference audio. This checkout implements the engine and the stdio MCP server, with Ball Kick and V8 Engine as starter patches. The studio UI and browser audition are the next phase.
+SonicForge is a local sound-design engine for building zero-dependency Web Audio patches from reference audio. The studio, audio engine, and stdio MCP server share a local patch library. Ball Kick and V8 Engine include synthesized demo references for trying the comparison workflow.
 
 ## Run locally
 
@@ -10,10 +10,20 @@ Install Node.js 22 or later and FFmpeg with the Vorbis encoder enabled. From the
 npm ci
 npm run check
 npm test
+npm run build
 npm run server
 ```
 
-The HTTP API listens on `http://127.0.0.1:3000`. It accepts WAV, MP3, and Ogg references up to 30 seconds and 32 MiB, normalizes the peak, and stores a 44.1 kHz WAV. Use WAV for loop exports when exact frame boundaries matter. Run SonicForge with trusted local patch source, since rendering executes that code in Node.js.
+Open the studio at `http://127.0.0.1:3000`. It accepts WAV, MP3, and Ogg references up to 30 seconds and 32 MiB, normalizes the peak, and stores a 44.1 kHz WAV. Use WAV for loop exports when exact frame boundaries matter. Run SonicForge with trusted local patch source, since rendering executes that code in Node.js.
+
+Use `npm run dev` to develop the studio without a separate build. The app and API share the same port. Use `npx playwright install chromium` and `npm run test:studio` to run the browser workflow test, or point `CHROMIUM_PATH` at an existing Chromium binary.
+
+## Studio workflow
+
+1. Select a starter patch, or choose **New sound** to upload audio or import a public URL. Add `patches/<id>/patch.ts` for a new sound. The studio reloads local patch changes automatically.
+2. Use **Play Reference**, **Play Synth**, and **A/B** to audition both sounds. The **R**, **Space**, and **A** shortcuts work outside form controls.
+3. Move a slider or an XY pad to tune the live patch. **Compare** renders the current values offline and updates the waveform, spectrum, and diagnostics. **Record sweep** captures parameter changes from a live audition and compares the recorded curve when a reference is available.
+4. Choose **Export** to prepare and download Web modules or Android audio and manifests.
 
 ## Connect an assistant
 
@@ -34,7 +44,7 @@ The comparison includes the weighted score, component scores, signed deltas, dia
 | `GET /api/patches` | Lists availability and current match scores |
 | `GET /api/patches/:id/analysis` | Returns the reference fingerprint |
 | `POST /api/patches/:id/reference` | Multipart `file` and `mode`, or JSON `url` and `mode` |
-| `POST /api/patches/:id/compare` | Optional JSON `automation` |
+| `POST /api/patches/:id/compare` | Optional JSON `automation` and `initialParams` |
 | `POST /api/patches/:id/export` | JSON `target` and optional `variations` |
 
 Generated reference, analysis, comparison, preview, and export files are ignored by Git. The tests use synthesized fixtures so they can run without licensed samples or network access. To judge the scoring against real sounds, use a small set of references you have permission to use and record listening notes alongside scores.

@@ -31,7 +31,12 @@ test('one-shot render is repeatable and engine automation changes the output', a
     { time: 0.7, id: 'rpm', value: 3000 },
     { time: 1.5, id: 'rpm', value: 5400 },
   ]);
-  assert.notDeepEqual(idle, sweep);
+  const sustained = idle.channels[0].slice(44100, 88200);
+  const swept = sweep.channels[0].slice(44100, 88200);
+  const rms = (samples: Float32Array) => Math.sqrt(samples.reduce((sum, value) => sum + value ** 2, 0) / samples.length);
+  assert.ok(rms(sustained) > 0.02, 'Engine should sustain beyond its attack');
+  assert.ok(rms(swept) > 0.02, 'Automation should preserve sustained output');
+  assert.notDeepEqual(sustained, swept);
   for (const pcm of [one, sweep]) {
     const peak = pcm.channels[0].reduce((max, value) => Math.max(max, Math.abs(value)), 0);
     assert.ok(peak > 0.01 && peak < 1, `Peak ${peak} is outside the expected range`);

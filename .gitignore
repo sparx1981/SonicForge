@@ -4,3 +4,5 @@ patches/*/reference.wav
 patches/*/preview.wav
 patches/*/analysis.json
 patches/*/comparison.json
+
+client/dist/

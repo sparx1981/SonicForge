@@ -41,6 +41,8 @@ export const createSound: Patch['createSound'] = (ctx, destination, initial = {}
       update(time, 0.001);
       output.gain.setValueAtTime(0, time);
       output.gain.linearRampToValueAtTime(1, time + 0.005);
+      // Hold the attack endpoint explicitly for the offline renderer.
+      output.gain.setValueAtTime(1, time + 0.005);
       voices.forEach(voice => voice.start(time));
     },
     stop(time = ctx.currentTime) {
