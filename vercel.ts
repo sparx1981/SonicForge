@@ -8,8 +8,8 @@ if (origin && (origin.protocol !== 'https:' || origin.href !== origin.origin + '
 
 export const config: VercelConfig = {
   framework: 'vite',
-  buildCommand: origin ? 'npm run build' : 'npm run build:browser',
-  outputDirectory: origin ? 'client/dist' : 'client/browser-dist',
+  buildCommand: 'node scripts/build-vercel.mjs',
+  outputDirectory: 'client/vercel-dist',
   routes: origin ? [
     routes.rewrite('/api/(.*)', `${origin.origin}/api/$1`, {
       requestHeaders: {

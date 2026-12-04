@@ -34,7 +34,7 @@ npm run build:browser
 npm run preview:browser
 ```
 
-The preview command prints a local address. For Vercel, import this repository and leave `SONICFORGE_BACKEND_URL` unset. The deployment builds and serves `client/browser-dist` as static files. The browser edition starts with an empty library and the five built-in presets available under **New sound**.
+The preview command prints a local address. For Vercel, import this repository and leave `SONICFORGE_BACKEND_URL` unset. The deployment builds and serves `client/vercel-dist` as static files. The browser edition starts with an empty library and the five built-in presets available under **New sound**.
 
 - Import an audio file or a video clip whose audio your browser can decode. Use **Use a segment** to set the start and length. Choose **Match sound** on the resulting reference to generate a patch, or choose a preset if you prefer to tune one by hand.
 - **Match sound** renders and scores several pitched, metallic, and filtered noise candidates, then opens the best candidate as a new editable patch. The source patch stays in the library. Use a segment of 10 seconds or less, then audition and tune the layers by ear. Desktop SonicForge can also match imported files and direct media URLs. YouTube watch-page URLs are unsupported.

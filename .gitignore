@@ -8,3 +8,5 @@ patches/*/comparison.json
 client/dist/
 
 client/browser-dist/
+
+client/vercel-dist/
