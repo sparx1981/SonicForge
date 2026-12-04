@@ -56,11 +56,11 @@ export function Waveform({ reference, synthesis, audition, onSeek }: {
       node.height = Math.round(height * scale);
       ctx.scale(scale, scale);
       for (let i = 1; i < 8; i++) {
-        ctx.fillStyle = i === 4 ? '#303844' : '#202630';
+        ctx.fillStyle = i === 4 ? '#3a3b43' : '#2b2c32';
         ctx.fillRect(0, Math.round(i * height / 8), width, 1);
       }
       for (let i = 0; i < 9; i++) {
-        ctx.fillStyle = '#202630';
+        ctx.fillStyle = '#2b2c32';
         ctx.fillRect(Math.round(i * width / 8), 0, 1, height);
       }
       if (reference) drawWave(ctx, reference, duration, width, height, 'rgba(121, 158, 231, 0.77)');

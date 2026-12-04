@@ -47,7 +47,7 @@ export function useAudition() {
 
   const play = useCallback(async (
     next: Source, reference: AudioBuffer | null, patch: Patch | null,
-    values: Record<string, number>, loop: boolean, rendered?: AudioBuffer | null, offset = 0,
+    values: Record<string, number>, loop: boolean, rendered?: AudioBuffer | null, offset = 0, game?: 'rapid' | 'sweep',
   ) => {
     stop();
     const startedGeneration = generation.current;
@@ -91,15 +91,47 @@ export function useAudition() {
         live.current = sound;
         sound.start(ctx.currentTime);
       };
-      startVoice();
       let timer: ReturnType<typeof setInterval> | ReturnType<typeof setTimeout> | undefined;
-      repeating = loop || patch.metadata.mode === 'parametric';
-      if (patch.metadata.mode === 'one-shot') {
-        timer = loop ? setInterval(startVoice, duration * 1000) : setTimeout(complete, duration * 1000 + 20);
+      const voices: SoundInstance[] = [];
+      repeating = !game && (loop || patch.metadata.mode === 'parametric');
+      if (game === 'rapid') {
+        const interval = 0.13;
+        let seed = 47;
+        for (let i = 0; i < 6; i++) {
+          const varied = { ...values };
+          for (const param of patch.metadata.params) {
+            if (param.control === 'toggle') continue;
+            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+            const value = (values[param.id] ?? param.default) + (seed / 2147483648 - 1) * (param.max - param.min) * 0.07;
+            varied[param.id] = Math.min(param.max, Math.max(param.min, value));
+          }
+          const voice = patch.createSound(ctx, output, varied);
+          voices.push(voice);
+          voice.start(started + i * interval);
+        }
+        duration += interval * 5;
+        timer = setTimeout(complete, duration * 1000 + 25);
+      } else {
+        startVoice();
+        if (game === 'sweep') {
+          const param = patch.metadata.params.find(item => item.control === 'xy-x')
+            ?? patch.metadata.params.find(item => item.control !== 'toggle');
+          duration = Math.max(1, duration);
+          const sweepDuration = duration;
+          timer = setInterval(() => {
+            const phase = (ctx.currentTime - started) / sweepDuration;
+            if (phase >= 1) complete();
+            else if (param) live.current?.setParam(param.id, param.min + (param.max - param.min) * Math.sin(Math.PI * phase));
+          }, 25);
+          if (param) live.current?.setParam(param.id, param.min);
+        } else if (patch.metadata.mode === 'one-shot') {
+          timer = loop ? setInterval(startVoice, duration * 1000) : setTimeout(complete, duration * 1000 + 20);
+        }
       }
       stopPlayback = () => {
         clearInterval(timer);
         live.current?.stop(ctx.currentTime);
+        voices.forEach(voice => voice.stop(ctx.currentTime));
         output.gain.setTargetAtTime(0, ctx.currentTime, 0.002);
         setTimeout(() => output.disconnect(), 30);
       };

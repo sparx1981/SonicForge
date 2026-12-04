@@ -15,6 +15,7 @@ export type StudioPatch = {
   hasPatch: boolean;
   demo: boolean;
   patchError?: string;
+  settings: Record<string, number>;
 };
 export type Target = 'web' | 'android-oneshot' | 'android-parametric';
 export const patchApi = (id: string) => `/api/patches/${encodeURIComponent(id)}`;
@@ -47,3 +48,9 @@ export const comparePatch = (id: string, automation?: AutomationPoint[], initial
 
 export const exportPatch = (id: string, target: Target, variations?: number) =>
   request<{ downloads: { name: string; url: string }[] }>(`${patchApi(id)}/export`, json({ target, variations }));
+
+export type Preset = { id: string; name: string; mode: SoundMode };
+export const createPreset = (id: string, preset: string) =>
+  request<{ id: string }>('/api/patches', json({ id, preset }));
+export const saveSettings = (id: string, values: Record<string, number>) =>
+  request<Record<string, number>>(`${patchApi(id)}/settings`, { ...json(values), method: 'PUT' });

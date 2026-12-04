@@ -1,0 +1,77 @@
+import type { Patch } from '../../server/types.js';
+
+export const metadata: Patch['metadata'] = {
+  id: __ID__, name: __NAME__, mode: 'one-shot', durationSec: __DURATION__,
+  params: [
+    { id: 'intensity', label: 'Intensity', min: 0, max: 1, default: 0.75 },
+    { id: 'pitch', label: 'Pitch', min: 0.65, max: 1.65, default: 1, step: 0.01 },
+  ],
+};
+
+const kind = __KIND__ as 'ui-click' | 'pickup' | 'whoosh';
+
+export const createSound: Patch['createSound'] = (ctx, destination, initial = {}) => {
+  const output = ctx.createGain();
+  output.gain.value = initial.intensity ?? 0.75;
+  output.connect(destination);
+  let pitch = initial.pitch ?? 1;
+  let filter: BiquadFilterNode | undefined;
+  const tones: { node: OscillatorNode; hz: number }[] = [];
+  function envelope(time: number, attack: number, length: number, level: number) {
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, time);
+    gain.gain.linearRampToValueAtTime(level, time + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + length);
+    gain.connect(output);
+    return gain;
+  }
+  return {
+    start(time = ctx.currentTime) {
+      if (kind === 'whoosh' || kind === 'ui-click') {
+        const length = kind === 'whoosh' ? 0.46 : 0.024;
+        const noise = ctx.createBufferSource();
+        noise.buffer = ctx.createBuffer(1, Math.ceil(length * ctx.sampleRate), ctx.sampleRate);
+        let seed = 542;
+        const samples = noise.buffer.getChannelData(0);
+        for (let i = 0; i < samples.length; i++) {
+          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+          samples[i] = seed / 2147483648 - 1;
+        }
+        filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.Q.value = kind === 'whoosh' ? 0.8 : 1.3;
+        filter.frequency.setValueAtTime((kind === 'whoosh' ? 380 : 3200) * pitch, time);
+        if (kind === 'whoosh') filter.frequency.exponentialRampToValueAtTime(2200 * pitch, time + 0.30);
+        noise.connect(filter).connect(envelope(time, kind === 'whoosh' ? 0.13 : 0.003, length, 0.7));
+        noise.start(time);
+        noise.stop(time + length);
+      }
+      if (kind !== 'whoosh') {
+        const frequencies = kind === 'pickup' ? [660, 990, 1320] : [1600];
+        frequencies.forEach((hz, index) => {
+          const at = time + index * 0.045;
+          const length = kind === 'pickup' ? 0.24 : 0.032;
+          const node = ctx.createOscillator();
+          node.frequency.value = hz * pitch;
+          node.connect(envelope(at, 0.004, length, kind === 'pickup' ? 0.32 : 0.46));
+          tones.push({ node, hz });
+          node.start(at);
+          node.stop(at + length);
+        });
+      }
+    },
+    stop(time = ctx.currentTime) {
+      output.gain.setTargetAtTime(0, time, 0.002);
+    },
+    setParam(id, value, rampSec = 0.03) {
+      const at = ctx.currentTime;
+      const ramp = Math.max(0.001, rampSec / 3);
+      if (id === 'intensity') output.gain.setTargetAtTime(value, at, ramp);
+      if (id === 'pitch') {
+        pitch = value;
+        tones.forEach(({ node, hz }) => node.frequency.setTargetAtTime(hz * pitch, at, ramp));
+        filter?.frequency.setTargetAtTime((kind === 'whoosh' ? 1300 : 3200) * pitch, at, ramp);
+      }
+    },
+  };
+};

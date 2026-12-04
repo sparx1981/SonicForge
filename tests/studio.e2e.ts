@@ -5,6 +5,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { unzipSync } from 'fflate';
 import { chromium } from 'playwright';
 
 test('studio uploads, reloads patches, auditions, compares, and exports', { timeout: 60000 }, async () => {
@@ -66,6 +67,7 @@ test('studio uploads, reloads patches, auditions, compares, and exports', { time
     }
 
     await page.getByRole('button', { name: 'New sound' }).click();
+    await page.getByRole('button', { name: 'Audio file' }).click();
     await page.getByLabel('Patch ID').fill('browser-check');
     await page.getByLabel('Reference audio').setInputFiles('patches/kick-ball/demo.wav');
     await page.getByRole('button', { name: 'Analyze reference' }).click();
@@ -91,6 +93,37 @@ test('studio uploads, reloads patches, auditions, compares, and exports', { time
     await page.getByRole('meter', { name: 'Match score' }).waitFor();
     const result = JSON.parse(await readFile(join(patches, 'engine-loop', 'comparison.json'), 'utf8'));
     assert.ok(result.automationCount >= 3);
+
+    await page.getByRole('button', { name: 'Sweep', exact: true }).click();
+    await page.getByRole('button', { name: 'Stop Synth' }).waitFor();
+    await page.getByRole('button', { name: 'New sound' }).click();
+    await page.getByLabel('Patch ID').fill('test-click');
+    await page.getByLabel('Sound preset').selectOption('ui-click');
+    await page.getByRole('button', { name: 'Create sound' }).click();
+    await page.getByRole('heading', { name: 'UI Click' }).waitFor();
+    await page.getByRole('button', { name: 'Rapid fire' }).click();
+    await page.getByRole('button', { name: 'Stop Synth' }).waitFor();
+    const intensity = page.getByRole('slider', { name: 'Intensity' });
+    await intensity.fill('0.3');
+    await page.getByRole('button', { name: 'Save settings' }).click();
+    await page.waitForFunction(async () => {
+      const response = await fetch('/api/patches/test-click/studio');
+      return (await response.json()).settings.intensity === 0.3;
+    });
+    await page.reload();
+    await page.getByRole('heading', { name: 'UI Click' }).waitFor();
+    await page.waitForFunction(() => (document.querySelector('input[type=range]') as HTMLInputElement | null)?.value === '0.3');
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await page.getByRole('button', { name: 'Prepare export' }).click();
+    const bundleDownload = page.waitForEvent('download');
+    await page.getByRole('link', { name: 'Download bundle (.zip)' }).click();
+    const bundleFile = await (await bundleDownload).path();
+    assert.ok(bundleFile);
+    const entries = unzipSync(await readFile(bundleFile));
+    assert.ok(entries['README.md'] && entries['test-click.ts']);
+    const exported = await import(`data:text/javascript;base64,${Buffer.from(entries['test-click.js']).toString('base64')}`);
+    assert.equal(exported.metadata.params.find((param: { id: string }) => param.id === 'intensity').default, 0.3);
+    await page.getByRole('button', { name: 'Close' }).click();
 
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);

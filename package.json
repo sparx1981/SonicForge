@@ -24,10 +24,13 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.0",
+    "@fontsource-variable/manrope": "^5.3.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "chokidar": "^6.0.0",
     "esbuild": "^0.28.2",
     "express": "^5.3.0",
+    "fflate": "^0.8.3",
     "ipaddr.js": "^2.5.0",
     "lucide-react": "^1.87.0",
     "multer": "^2.5.0",

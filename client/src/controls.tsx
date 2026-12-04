@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent, ReactNode } from 'react';
-import { Circle, Download, FileAudio, Link2, RotateCcw, SlidersHorizontal, Square, X } from 'lucide-react';
+import { Circle, Download, FileAudio, Link2, SlidersHorizontal, Square, X } from 'lucide-react';
 import type { ParamDef, SoundMode } from '../../server/types.js';
-import { exportPatch, ingest } from './api.js';
-import type { StudioPatch, Target } from './api.js';
+import { createPreset, exportPatch, ingest, request } from './api.js';
+import type { Preset, StudioPatch, Target } from './api.js';
 
 type Values = Record<string, number>;
 const displayValue = (param: ParamDef, value: number) => `${Number(value.toFixed(2))}${param.unit ? ` ${param.unit}` : ''}`;
@@ -53,11 +53,10 @@ function XYPad({ x, y, values, onChange }: {
   </div>;
 }
 
-export function ControlDeck({ metadata, values, onChange, onReset, record, recording, points, playSweep }: {
+export function ControlDeck({ metadata, values, onChange, record, recording, points, playSweep }: {
   metadata: StudioPatch['metadata'] | undefined;
   values: Values;
   onChange: (values: Values) => void;
-  onReset: () => void;
   record: () => void;
   recording: boolean;
   points: number;
@@ -70,7 +69,6 @@ export function ControlDeck({ metadata, values, onChange, onReset, record, recor
   return <section className="panel controls" aria-labelledby="controls-title">
     <div className="panel-heading">
       <h2 id="controls-title"><SlidersHorizontal /> Patch controls</h2>
-      {params.length > 0 && <button className="icon-button" title="Reset parameters" aria-label="Reset parameters" onClick={onReset}><RotateCcw /></button>}
     </div>
     {params.length ? <div className="controls-body">
       {hasXY && <XYPad x={x} y={y} values={values} onChange={onChange} />}
@@ -113,19 +111,31 @@ export function ImportDialog({ existing, onClose, onSaved }: {
 }) {
   const [id, setId] = useState(existing?.id ?? '');
   const [mode, setMode] = useState<SoundMode>(existing?.mode ?? 'one-shot');
-  const [kind, setKind] = useState<'file' | 'url'>('file');
+  const [kind, setKind] = useState<'preset' | 'file' | 'url'>(existing ? 'file' : 'preset');
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const [preset, setPreset] = useState('');
+  useEffect(() => {
+    if (existing) return;
+    const controller = new AbortController();
+    void request<Preset[]>('/api/presets', { signal: controller.signal }).then(items => {
+      setPresets(items);
+      setPreset(items[0]?.id ?? '');
+    }).catch(cause => { if (!controller.signal.aborted) setError(String(cause)); });
+    return () => controller.abort();
+  }, [existing]);
   const [file, setFile] = useState<File | null>(null);
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const source = kind === 'file' ? file : url.trim();
+    const source = kind === 'preset' ? preset : kind === 'file' ? file : url.trim();
     if (!source) return;
     setBusy(true);
     setError('');
     try {
-      await ingest(id.trim(), mode, source);
+      if (kind === 'preset') await createPreset(id.trim(), preset);
+      else await ingest(id.trim(), mode, source);
       onSaved(id.trim());
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -138,24 +148,27 @@ export function ImportDialog({ existing, onClose, onSaved }: {
       {!existing && <>
         <label>Patch ID<input value={id} pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={80}
           onChange={event => setId(event.target.value)} placeholder="e.g. door-latch" required /></label>
-        <label>Mode<select value={mode} onChange={event => setMode(event.target.value as SoundMode)}>
+        {kind !== 'preset' && <label>Mode<select value={mode} onChange={event => setMode(event.target.value as SoundMode)}>
           <option value="one-shot">One-shot</option><option value="parametric">Parametric</option>
-        </select></label>
+        </select></label>}
       </>}
-      <div className="segment" aria-label="Reference source">
+      <div className="segment" aria-label="Sound source">
+        {!existing && <button type="button" aria-pressed={kind === 'preset'} onClick={() => setKind('preset')}><SlidersHorizontal /> Preset</button>}
         <button type="button" aria-pressed={kind === 'file'} onClick={() => setKind('file')}><FileAudio /> Audio file</button>
         <button type="button" aria-pressed={kind === 'url'} onClick={() => setKind('url')}><Link2 /> URL</button>
       </div>
-      {kind === 'file' ? <label>Reference audio<input type="file" accept=".wav,.mp3,.ogg,audio/wav,audio/mpeg,audio/ogg"
+      {kind === 'preset' ? <label>Sound preset<select value={preset} onChange={event => setPreset(event.target.value)}>
+        {presets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select></label> : kind === 'file' ? <label>Reference audio<input type="file" accept=".wav,.mp3,.ogg,audio/wav,audio/mpeg,audio/ogg"
         onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>
         : <label>Public audio URL<input type="url" value={url} placeholder="https://example.com/sound.wav"
           onChange={event => setUrl(event.target.value)} required /></label>}
-      <p className="quiet">WAV, MP3, or Ogg. Up to 30 seconds and 32 MiB.</p>
+      {kind !== 'preset' && <p className="quiet">WAV, MP3, or Ogg. Up to 30 seconds and 32 MiB.</p>}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="dialog-actions">
         <button type="button" className="button" onClick={onClose}>Cancel</button>
-        <button className="button primary" disabled={busy || !(kind === 'file' ? file : url.trim())}>
-          {busy ? 'Analyzing…' : 'Analyze reference'}
+        <button className="button primary" disabled={busy || !(kind === 'preset' ? preset : kind === 'file' ? file : url.trim())}>
+          {busy ? 'Working…' : kind === 'preset' ? 'Create sound' : 'Analyze reference'}
         </button>
       </div>
     </form>
@@ -193,7 +206,7 @@ export function ExportDialog({ id, mode, onClose }: { id: string; mode: SoundMod
         value={variations} onChange={event => setVariations(Number(event.target.value))} /></label>}
       {error && <p role="alert" className="error">{error}</p>}
       {downloads.length > 0 && <ul className="download-list" aria-label="Export files">
-        {downloads.map(file => <li key={file.url}><a href={file.url} download><Download /> {file.name}</a></li>)}
+        {downloads.map(file => <li key={file.url}><a className={file.name.endsWith('.zip') ? 'button primary bundle-download' : undefined} href={file.url} download><Download /> {file.name.endsWith('.zip') ? 'Download bundle (.zip)' : file.name}</a></li>)}
       </ul>}
       <div className="dialog-actions"><button className="button primary" disabled={busy}>{busy ? 'Rendering…' : 'Prepare export'}</button></div>
     </form>

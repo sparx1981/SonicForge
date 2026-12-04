@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { zipSync } from 'fflate';
+import { presets } from './presets.js';
+import { exportGuide } from './export-guide.js';
 import { build } from 'esbuild';
 import { OfflineAudioContext } from 'web-audio-engine';
 import { analyze, compare } from './analysis.js';
@@ -51,6 +54,60 @@ function serialize<T>(id: string, operation: () => Promise<T>) {
 
 const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n';
 const readJson = async (file: string) => JSON.parse(await readFile(file, 'utf8'));
+
+export function createFromPreset(id: string, presetId: string) {
+  return serialize(id, async () => {
+    const preset = presets.find(item => item.id === presetId);
+    if (!preset) throw new Error('Unknown sound preset.');
+    const folder = patchFolder(id);
+    await mkdir(patches, { recursive: true });
+    if (await exists(folder)) throw new Error('A patch with this ID already exists.');
+    const temporary = await mkdtemp(join(patches, '.preset-'));
+    try {
+      let source: string;
+      if ('starter' in preset) {
+        source = (await readFile(join(root, 'patches', preset.starter, 'patch.ts'), 'utf8'))
+          .replace(/id: '[^']+', name: '[^']+'/, `id: ${JSON.stringify(id)}, name: ${JSON.stringify(preset.name)}`);
+      } else {
+        const duration = { 'ui-click': 0.06, pickup: 0.36, whoosh: 0.48 }[preset.id];
+        const template = await readFile(join(root, 'server', 'templates', 'one-shot.txt'), 'utf8');
+        source = template.replace('__ID__', JSON.stringify(id)).replace('__NAME__', JSON.stringify(preset.name))
+          .replace('__DURATION__', String(duration)).replace('__KIND__', JSON.stringify(preset.id));
+      }
+      await writeFile(join(temporary, 'patch.ts'), source);
+      await writeFile(join(temporary, 'meta.json'), json({ id, name: preset.name, mode: preset.mode }));
+      await rename(temporary, folder);
+      return { id };
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
+  });
+}
+
+async function savedSettings(folder: string): Promise<Record<string, number>> {
+  const file = join(folder, 'settings.json');
+  return await exists(file) ? readJson(file) : {};
+}
+
+function parameterValues(patch: Patch, values: Record<string, number>) {
+  return Object.fromEntries(patch.metadata.params.map(param => {
+    const value = values[param.id];
+    return [param.id, Math.max(param.min, Math.min(param.max, Number.isFinite(value) ? value : param.default))];
+  }));
+}
+
+export function saveSettings(id: string, input: Record<string, number>) {
+  return serialize(id, async () => {
+    const folder = patchFolder(id);
+    const patch = await loadPatch(id);
+    const values = parameterValues(patch, input);
+    const previous = parameterValues(patch, await savedSettings(folder));
+    if (JSON.stringify(values) !== JSON.stringify(previous)) {
+      await atomicWrite(join(folder, 'settings.json'), json(values));
+    }
+    return values;
+  });
+}
 
 export async function bundle(id: string) {
   const result = await build({
@@ -109,7 +166,7 @@ export async function studioPatch(id: string) {
       throw Object.assign(new Error('Patch was not found.'), { code: 'ENOENT' });
     }
     return {
-      metadata, hasPatch, patchError: error,
+      metadata, hasPatch, patchError: error, settings: await savedSettings(folder),
       demo: reference?.endsWith('demo.wav') ?? false,
       reference: reference ? await readReference(folder) : null,
       comparison: await isComparisonCurrent(comparison, patchFile) ? await readJson(comparison) : null,
@@ -127,7 +184,7 @@ export function studioAudio(id: string, source: 'reference' | 'preview') {
 }
 
 export function exportAsset(id: string, target: ExportTarget, run: string, file: string) {
-  if (!/^export-[a-zA-Z0-9]+$/.test(run) || !/^[a-zA-Z0-9_-]+\.(?:wav|ogg|ts|js|json)$/.test(file)) {
+  if (!/^export-[a-zA-Z0-9]+$/.test(run) || !/^[a-zA-Z0-9_-]+\.(?:wav|ogg|ts|js|json|zip|md)$/.test(file)) {
     throw Object.assign(new Error('Export file was not found.'), { code: 'ENOENT' });
   }
   patchFolder(id);
@@ -136,7 +193,12 @@ export function exportAsset(id: string, target: ExportTarget, run: string, file:
 
 async function isComparisonCurrent(comparison: string, patch: string) {
   if (!await exists(comparison) || !await exists(patch)) return false;
-  return (await stat(comparison)).mtimeMs >= (await stat(patch)).mtimeMs;
+  const settings = join(resolve(patch, '..'), 'settings.json');
+  const savedAt = await stat(settings).then(info => info.mtimeMs, error => {
+    if (error.code === 'ENOENT') return 0;
+    throw error;
+  });
+  return (await stat(comparison)).mtimeMs >= Math.max((await stat(patch)).mtimeMs, savedAt);
 }
 
 export async function listPatches() {
@@ -237,7 +299,7 @@ export function renderAndCompare(id: string, automation?: AutomationPoint[], ini
   return serialize(id, async () => {
     const folder = patchFolder(id);
     const reference = await readReference(folder);
-    const pcm = await render(await loadPatch(id), initial, automation);
+    const pcm = await render(await loadPatch(id), { ...await savedSettings(folder), ...initial }, automation);
     const synthesis = analyze(pcm);
     const preview = join(folder, 'preview.wav');
     const result = { ...compare(reference, synthesis), preview, synthesis, automationCount: automation?.length ?? 0 };
@@ -275,9 +337,10 @@ async function exportAudio(folder: string, name: string, pcm: PCM) {
   return [wave, ogg];
 }
 
-export function exportPatch(id: string, target: ExportTarget, variations = 1) {
+export function exportPatch(id: string, target: ExportTarget, variations = 1, overrides?: Record<string, number>) {
   return serialize(id, async () => {
     const patch = await loadPatch(id);
+    const values = parameterValues(patch, { ...await savedSettings(patchFolder(id)), ...overrides });
     const destination = join(exportsDir, id, target);
     await mkdir(destination, { recursive: true });
     const folder = await mkdtemp(join(destination, 'export-'));
@@ -285,18 +348,26 @@ export function exportPatch(id: string, target: ExportTarget, variations = 1) {
       const files: string[] = [];
       if (target === 'web') {
         const paths = [join(folder, `${id}.js`), join(folder, `${id}.ts`)];
-        await Promise.all([
-          writeFile(paths[0], await bundle(id)),
-          build({ entryPoints: [join(patchFolder(id), 'patch.ts')], bundle: true, outfile: paths[1],
-            format: 'esm', loader: { '.ts': 'ts' }, platform: 'browser', logLevel: 'silent' }),
-        ]);
+        const source = await build({
+          stdin: { resolveDir: patchFolder(id), contents: `
+            import * as patch from './patch.ts';
+            const defaults = ${JSON.stringify(values)};
+            export const metadata = { ...patch.metadata, params: patch.metadata.params.map(param =>
+              ({ ...param, default: defaults[param.id] ?? param.default })) };
+            export function createSound(context, destination, initial = {}) {
+              return patch.createSound(context, destination, { ...defaults, ...initial });
+            }
+          ` },
+          bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent',
+        });
+        await Promise.all(paths.map(path => writeFile(path, source.outputFiles[0].text)));
         files.push(...paths);
       } else if (target === 'android-oneshot') {
         if (patch.metadata.mode !== 'one-shot') throw new Error('Select a one-shot patch for this export.');
         for (let i = 0; i < variations; i++) {
           const initial = Object.fromEntries(patch.metadata.params.map((param, index) => [
-            param.id, param.control === 'toggle' || variations === 1 ? param.default :
-              param.default + Math.sin((i + 1) * (index + 1) * 2.39996) * (param.max - param.min) * 0.04,
+            param.id, param.control === 'toggle' || variations === 1 ? values[param.id] :
+              values[param.id] + Math.sin((i + 1) * (index + 1) * 2.39996) * (param.max - param.min) * 0.04,
           ]));
           files.push(...await exportAudio(folder, `${id}_${String(i + 1).padStart(2, '0')}`, await render(patch, initial)));
         }
@@ -305,21 +376,27 @@ export function exportPatch(id: string, target: ExportTarget, variations = 1) {
         const param = patch.metadata.params.find(item => item.control === 'xy-x') ?? patch.metadata.params.find(item => item.control !== 'toggle');
         if (!param) throw new Error('Parametric export requires a continuous parameter.');
         const stems = [];
-        for (const [i, value] of [param.min, (param.min + param.max) / 2, param.max].entries()) {
-          const pcm = makeLoop(await render(patch, { [param.id]: value }));
+        const checkpoints = [...new Set([param.min, values[param.id], param.max])].sort((a, b) => a - b);
+        for (const [i, value] of checkpoints.entries()) {
+          const pcm = makeLoop(await render(patch, { ...values, [param.id]: value }));
           const paths = await exportAudio(folder, `stem-${i + 1}`, pcm);
           files.push(...paths);
           stems.push({ value, wav: basename(paths[0]), ogg: basename(paths[1]), loopStartFrame: 0, loopEndFrame: pcm.channels[0].length });
         }
         const manifest = join(folder, 'manifest.json');
         await writeFile(manifest, json({
-          id, sampleRate, parameter: param, params: patch.metadata.params, stems,
+          id, sampleRate, parameter: { ...param, default: values[param.id] }, params: patch.metadata.params.map(item => ({ ...item, default: values[item.id] })), stems,
           crossfade: { interpolation: 'equal-power', between: 'adjacent stems' },
           pitch: param.id === 'rpm' && param.min > 0 ? { mode: 'parameter-ratio', formula: 'requestedValue / stem.value' } : { mode: 'fixed', ratio: 1 },
         }));
         files.push(manifest);
       }
-      return { id, target, directory: folder, files };
+      const guide = join(folder, 'README.md');
+      await writeFile(guide, exportGuide(id, target));
+      const archive = join(folder, `${id}-${target}.zip`);
+      const entries = await Promise.all([...files, guide].map(async path => [basename(path), await readFile(path)] as const));
+      await writeFile(archive, zipSync(Object.fromEntries(entries), { level: 0 }));
+      return { id, target, directory: folder, files, archive, guide };
     } catch (error) {
       await rm(folder, { recursive: true, force: true });
       throw error;

@@ -6,12 +6,14 @@ import {
 } from 'lucide-react';
 import type { AutomationPoint, Patch } from '../../server/types.js';
 import { analyze } from '../../server/analysis.js';
-import { comparePatch, patchApi, request } from './api.js';
+import { comparePatch, patchApi, request, saveSettings } from './api.js';
 import type { LibraryPatch, StudioPatch } from './api.js';
 import { loadModule, readAudio, renderPreview, useAudition } from './audio.js';
 import type { Source } from './audio.js';
 import { ControlDeck, ExportDialog, ImportDialog } from './controls.js';
 import { Diagnostics, Spectrum, Waveform } from './plots.js';
+import '@fontsource-variable/dm-sans';
+import '@fontsource-variable/manrope';
 import './studio.css';
 
 const sourceName = { reference: 'Reference', synth: 'Synth' };
@@ -151,6 +153,9 @@ function Workspace({ current, update, onReplace, onExport, onCompare }: {
   const [preview, setPreview] = useState<AudioBuffer | null>(null);
   const [rendered, setRendered] = useState<AudioBuffer | null>(null);
   const [previewAnalysis, setPreviewAnalysis] = useState<ReturnType<typeof analyze> | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const editVersion = useRef(0);
   const [values, setValues] = useState<Record<string, number>>({});
   const [active, setActive] = useState<Source>('synth');
   const [loop, setLoop] = useState(false);
@@ -208,7 +213,7 @@ function Workspace({ current, update, onReplace, onExport, onCompare }: {
         stop();
         setPatch(module);
         setValues(previous => Object.fromEntries(module.metadata.params.map(param => [
-          param.id, Math.min(param.max, Math.max(param.min, previous[param.id] ?? param.default)),
+          param.id, Math.min(param.max, Math.max(param.min, previous[param.id] ?? status.settings[param.id] ?? param.default)),
         ])));
       }
     } catch (cause) {
@@ -258,7 +263,25 @@ function Workspace({ current, update, onReplace, onExport, onCompare }: {
     }
   }, [id, onCompare, reload, values]);
 
+  async function persist() {
+    if (!patch) return false;
+    const version = editVersion.current;
+    setSaving(true);
+    try {
+      await saveSettings(id, values);
+      if (version === editVersion.current) setDirty(false);
+      return true;
+    } catch (cause) {
+      setError(message(cause));
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
   function change(next: Record<string, number>) {
+    editVersion.current++;
+    setDirty(true);
     setValues(previous => ({ ...previous, ...next }));
     for (const [param, value] of Object.entries(next)) {
       setParam(param, value);
@@ -273,9 +296,9 @@ function Workspace({ current, update, onReplace, onExport, onCompare }: {
     }
   }
 
-  const launch = useCallback((next: Source, at = 0, useRender = false) => {
+  const launch = useCallback((next: Source, at = 0, useRender = false, game?: 'rapid' | 'sweep') => {
     setActive(next);
-    return play(next, reference, patch, values, loop, useRender ? rendered : null, at)
+    return play(next, reference, patch, values, loop, useRender ? rendered : null, at, game)
       .catch(cause => setError(message(cause)));
   }, [loop, patch, play, reference, rendered, values]);
 
@@ -358,7 +381,7 @@ function Workspace({ current, update, onReplace, onExport, onCompare }: {
       </div>
       <div className="workspace-actions">
         <button className="button" onClick={onReplace}><Upload /> {current.hasReference ? 'Replace reference' : 'Add reference'}</button>
-        <button className="button" disabled={!patch} onClick={onExport}><Download /> Export</button>
+        <button className="button" disabled={!patch || saving} onClick={() => { void persist().then(saved => { if (saved) onExport(); }); }}><Download /> Export</button>
         <button className="button primary" disabled={!canCompare || busy} onClick={() => void runComparison(sweep)}>
           <RotateCw className={busy ? 'spin' : undefined} /> {busy ? 'Comparing…' : 'Compare'}
         </button>
@@ -390,14 +413,25 @@ function Workspace({ current, update, onReplace, onExport, onCompare }: {
           </div>
           {studio?.demo && <span className="sample-tag"><Activity /> Demo reference</span>}
         </section>
+        {patch && <section className="panel game-audition" aria-label="Game audition">
+          <div><strong>Game audition</strong><p className="quiet">{patch.metadata.mode === 'one-shot' ? 'Hear a burst of six varied triggers.' : 'Hear the main parameter rise and fall.'}</p></div>
+          <button className="button" disabled={recording} onClick={() => void launch('synth', 0, false, patch.metadata.mode === 'one-shot' ? 'rapid' : 'sweep')}>
+            {patch.metadata.mode === 'one-shot' ? 'Rapid fire' : 'Sweep'}
+          </button>
+        </section>}
         <Spectrum reference={studio?.reference ?? null} synthesis={comparison?.synthesis ?? previewAnalysis} />
       </div>
       <div className="side-column">
         <Diagnostics comparison={comparison} />
-        <ControlDeck metadata={studio?.metadata} values={values} onChange={change}
-          onReset={() => { if (patch) change(defaults(patch)); }}
+        <ControlDeck metadata={patch?.metadata} values={values} onChange={change}
           record={record} recording={recording} points={sweep?.length ?? 0}
           playSweep={comparison?.automationCount && rendered ? () => void launch('synth', 0, true) : undefined} />
+        {patch && (patch.metadata.params.length > 0) && <div className="settings-actions">
+          <button className="button" disabled={saving} onClick={() => change(defaults(patch))}>Reset to preset</button>
+          <button className="button primary" disabled={!dirty || saving} onClick={() => void persist()}>
+            {saving ? 'Saving…' : 'Save settings'}
+          </button>
+        </div>}
       </div>
     </div>
   </>;

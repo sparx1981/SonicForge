@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { z } from 'zod';
 import { maxInputBytes } from './audio.js';
-import { exportPatch, getReferenceAnalysis, ingestReference, listPatches, renderAndCompare } from './engine.js';
+import { createFromPreset, saveSettings, exportPatch, getReferenceAnalysis, ingestReference, listPatches, renderAndCompare } from './engine.js';
+import { presets } from './presets.js';
 import { studioRoutes } from './studio.js';
 import { automation, initialParams, mode, patchId, target, variations } from './schemas.js';
 
@@ -27,6 +28,15 @@ app.use((req, res, next) => {
 });
 app.use(express.json({ limit: '64kb' }));
 
+app.get('/api/presets', (_req, res) => { res.json(presets); });
+app.post('/api/patches', async (req, res) => {
+  const input = z.object({ id: patchId, preset: z.string() }).parse(req.body);
+  res.status(201).json(await createFromPreset(input.id, input.preset));
+});
+app.put('/api/patches/:id/settings', async (req, res) => {
+  const input = z.record(z.string(), z.number()).parse(req.body);
+  res.json(await saveSettings(patchId.parse(req.params.id), input));
+});
 app.get('/api/patches', async (_req, res) => { res.json(await listPatches()); });
 app.get('/api/patches/:id/analysis', async (req, res) => {
   res.json(await getReferenceAnalysis(patchId.parse(req.params.id)));
@@ -56,10 +66,10 @@ app.post('/api/patches/:id/compare', async (req, res) => {
   res.json(await renderAndCompare(patchId.parse(req.params.id), input.automation, input.initialParams));
 });
 app.post('/api/patches/:id/export', async (req, res) => {
-  const input = z.object({ target, variations }).parse(req.body);
+  const input = z.object({ target, variations, initialParams }).parse(req.body);
   const id = patchId.parse(req.params.id);
-  const exported = await exportPatch(id, input.target, input.variations);
-  res.json({ ...exported, downloads: exported.files.map(file => ({
+  const exported = await exportPatch(id, input.target, input.variations, input.initialParams);
+  res.json({ ...exported, downloads: [exported.archive, ...exported.files, exported.guide].map(file => ({
     name: basename(file),
     url: `/api/patches/${id}/download/${input.target}/${basename(exported.directory)}/${basename(file)}`,
   })) });

@@ -20,10 +20,11 @@ Use `npm run dev` to develop the studio without a separate build. The app and AP
 
 ## Studio workflow
 
-1. Select a starter patch, or choose **New sound** to upload audio or import a public URL. Add `patches/<id>/patch.ts` for a new sound. The studio reloads local patch changes automatically.
+1. Choose **New sound** and select a preset, upload audio, or import a public URL. Presets create an editable patch immediately. For a reference-only sound, add `patches/<id>/patch.ts`. The studio reloads local patch changes automatically.
 2. Use **Play Reference**, **Play Synth**, and **A/B** to audition both sounds. The **R**, **Space**, and **A** shortcuts work outside form controls.
 3. Move a slider or an XY pad to tune the live patch. **Compare** renders the current values offline and updates the waveform, spectrum, and diagnostics. **Record sweep** captures parameter changes from a live audition and compares the recorded curve when a reference is available.
-4. Choose **Export** to prepare and download Web modules or Android audio and manifests.
+4. Use **Rapid fire** or **Sweep** to hear the patch under game-like conditions. **Save settings** stores the values in `patches/<id>/settings.json`. Use **Reset to preset** to restore the source defaults.
+5. Choose **Export** to save the current settings and prepare a ZIP with the assets and integration instructions. Individual files are available alongside the ZIP.
 
 ## Connect an assistant
 
