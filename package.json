@@ -9,7 +9,10 @@
     "check": "tsc --noEmit",
     "dev": "node --import tsx server/index.ts --dev",
     "build": "vite build",
-    "test:studio": "npm run build && node --import tsx --test tests/studio.e2e.ts"
+    "test:studio": "npm run build && node --import tsx --test tests/studio.e2e.ts",
+    "build:browser": "vite build --mode browser --outDir browser-dist",
+    "test:browser": "npm run build:browser && node --import tsx --test tests/browser-project.e2e.ts",
+    "preview:browser": "vite preview --mode browser --outDir browser-dist"
   },
   "repository": {
     "type": "git",

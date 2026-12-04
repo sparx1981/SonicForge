@@ -10,9 +10,9 @@ import ipaddr from 'ipaddr.js';
 import { ProxyAgent } from 'proxy-agent';
 import type { PCM } from './types.js';
 
-export const sampleRate = 44100;
-export const maxInputBytes = 32 * 1024 * 1024;
-export const maxDurationSec = 30;
+import { maxDurationSec, maxInputBytes, sampleRate, wavBytes } from '../shared/pcm.js';
+
+export { maxDurationSec, maxInputBytes, normalize, sampleRate } from '../shared/pcm.js';
 export const ffmpeg = (args: string[]) => promisify(execFile)('ffmpeg', ['-nostdin', '-v', 'error', ...args], {
   encoding: 'buffer', maxBuffer: 12 * 1024 * 1024, timeout: 30_000,
 });
@@ -73,37 +73,6 @@ export async function decode(path: string): Promise<PCM> {
   return { sampleRate, channels };
 }
 
-export function normalize(pcm: PCM) {
-  let peak = 0;
-  for (const channel of pcm.channels) {
-    for (const value of channel) peak = Math.max(peak, Math.abs(value));
-  }
-  if (peak < 0.0001 || !Number.isFinite(peak)) throw new Error('Reference contains no usable audio.');
-  return { ...pcm, channels: pcm.channels.map(channel => channel.map(value => value * 0.95 / peak)) };
-}
-
 export function wav(pcm: PCM) {
-  const channels = pcm.channels.length;
-  const samples = pcm.channels[0].length;
-  const block = channels * 2;
-  const output = Buffer.alloc(44 + samples * block);
-  output.write('RIFF');
-  output.writeUInt32LE(output.length - 8, 4);
-  output.write('WAVEfmt ', 8);
-  output.writeUInt32LE(16, 16);
-  output.writeUInt16LE(1, 20);
-  output.writeUInt16LE(channels, 22);
-  output.writeUInt32LE(pcm.sampleRate, 24);
-  output.writeUInt32LE(pcm.sampleRate * block, 28);
-  output.writeUInt16LE(block, 32);
-  output.writeUInt16LE(16, 34);
-  output.write('data', 36);
-  output.writeUInt32LE(samples * block, 40);
-  for (let i = 0; i < samples; i++) {
-    for (let channel = 0; channel < channels; channel++) {
-      const value = Math.max(-1, Math.min(1, pcm.channels[channel][i]));
-      output.writeInt16LE(Math.round(value * (value < 0 ? 32768 : 32767)), 44 + i * block + channel * 2);
-    }
-  }
-  return output;
+  return Buffer.from(wavBytes(pcm));
 }

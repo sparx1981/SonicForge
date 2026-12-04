@@ -254,3 +254,10 @@ kbd { display: inline-block; padding: 1px 4px; border-radius: 4px; background: #
   .spectrum { order: 6; }
   .diagnostics { order: 7; }
 }
+
+.project-import { justify-content: flex-start; }
+.dialog-form .check-label { display: flex; align-items: center; gap: 9px; }
+.dialog-form .check-label input { min-height: auto; accent-color: var(--acid); }
+@media (max-width: 640px) {
+  .library .project-import { grid-column: 1 / -1; justify-self: start; }
+}

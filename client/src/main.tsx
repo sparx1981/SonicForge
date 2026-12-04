@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Activity, AudioLines, Download, FolderOpen, Gauge, Plus, Radio, Repeat2, RotateCw,
+  Activity, Archive, AudioLines, Download, FolderOpen, Gauge, Plus, Radio, Repeat2, RotateCw,
   Shuffle, Square, Upload, Volume2, Zap,
 } from 'lucide-react';
 import type { AutomationPoint, Patch } from '../../server/types.js';
 import { analyze } from '../../server/analysis.js';
-import { comparePatch, patchApi, request, saveSettings } from './api.js';
+import { browserMode, comparePatch, listPatches, saveSettings, studioPatch } from './api.js';
 import type { LibraryPatch, StudioPatch } from './api.js';
 import { loadModule, readAudio, renderPreview, useAudition } from './audio.js';
 import type { Source } from './audio.js';
-import { ControlDeck, ExportDialog, ImportDialog } from './controls.js';
+import { ControlDeck, ExportDialog, ImportDialog, ProjectDialog } from './controls.js';
 import { Diagnostics, Spectrum, Waveform } from './plots.js';
 import '@fontsource-variable/dm-sans';
 import '@fontsource-variable/manrope';
@@ -20,16 +20,18 @@ const sourceName = { reference: 'Reference', synth: 'Synth' };
 const defaults = (patch: Patch) => Object.fromEntries(patch.metadata.params.map(param => [param.id, param.default]));
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
-function Library({ patches, selected, select, onCreate, online }: {
+function Library({ patches, selected, select, onCreate, onImport, online }: {
   patches: LibraryPatch[];
   selected: string;
   select: (id: string) => void;
   onCreate: () => void;
+  onImport: () => void;
   online: boolean;
 }) {
   return <aside className="library">
     <div className="library-top"><h2><FolderOpen /> Patch library</h2><span className="mono quiet">{patches.length}</span></div>
     <button className="button new-sound" onClick={onCreate}><Plus /> New sound</button>
+    <button className="button project-import" onClick={onImport}><Archive /> Import project</button>
     <nav className="patch-list" aria-label="Sound patches">
       {patches.map(patch => <button className="patch-item" key={patch.id} aria-current={selected === patch.id ? 'true' : undefined}
         onClick={() => select(patch.id)}>
@@ -38,7 +40,7 @@ function Library({ patches, selected, select, onCreate, online }: {
         {patch.score !== null && <span className="patch-score mono" aria-label={`Match score ${patch.score}`}>{patch.score}</span>}
       </button>)}
     </nav>
-    <div className="library-footer"><span className={online ? 'connected-dot' : 'offline-dot'} />{online ? 'Watching patch files' : 'Connecting to patch watcher'}</div>
+    <div className="library-footer"><span className={online ? 'connected-dot' : 'offline-dot'} />{browserMode ? 'Saved on this device' : online ? 'Watching patch files' : 'Connecting to patch watcher'}</div>
   </aside>;
 }
 
@@ -48,7 +50,7 @@ function Studio() {
   const [selected, setSelected] = useState(() => new URLSearchParams(location.search).get('patch') ?? '');
   const [online, setOnline] = useState(false);
   const [update, setUpdate] = useState<{ id: string; file: string; revision: number }>();
-  const [dialog, setDialog] = useState<'new' | 'replace' | 'export'>();
+  const [dialog, setDialog] = useState<'new' | 'replace' | 'export' | 'preset' | 'project' | 'import'>();
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const sequence = useRef(0);
@@ -59,7 +61,7 @@ function Studio() {
   const refresh = useCallback(async () => {
     const version = ++sequence.current;
     try {
-      const library = await request<LibraryPatch[]>('/api/patches');
+      const library = await listPatches();
       if (version !== sequence.current) return;
       setPatches(library);
       setSelected(id => library.some(patch => patch.id === id)
@@ -81,6 +83,7 @@ function Studio() {
 
   useEffect(() => {
     void refresh();
+    if (browserMode) return;
     const listener = new EventSource('/api/events');
     let timeout: ReturnType<typeof setTimeout>;
     let changes = new Map<string, Update>();
@@ -108,11 +111,13 @@ function Studio() {
 
   const current = patches.find(patch => patch.id === selected);
 
-  function imported(id: string) {
+  const [workspaceKey, setWorkspaceKey] = useState(0);
+  function imported(id: string, replaced = false) {
     setDialog(undefined);
     // Reload the library before selecting a newly created patch.
     void refresh().then(() => {
       select(id);
+      if (replaced) setWorkspaceKey(key => key + 1);
       setUpdate({ id, file: 'reference.wav', revision: ++next.current });
     });
   }
@@ -121,29 +126,35 @@ function Studio() {
     <header className="brandbar">
       <a className="brand" href="/" aria-label="SonicForge Studio home"><span className="brand-mark"><AudioLines /></span><strong>SonicForge</strong></a>
       <span className="brand-slash" aria-hidden="true">/</span><span className="brand-location">Studio</span>
-      <div className="brand-status"><Radio /> Local workspace</div>
+      <div className="brand-status"><Radio /> {browserMode ? 'Browser workspace' : 'Local workspace'}</div>
     </header>
     <div className="shell">
-      <Library patches={patches} selected={selected} select={select} onCreate={() => setDialog('new')} online={online} />
+      <Library patches={patches} selected={selected} select={select} onCreate={() => setDialog('new')} onImport={() => setDialog('import')} online={online} />
       <main id="studio" className="workspace">
         {error && <div role="alert" className="error workspace-error">{error} <button className="button" onClick={() => void refresh()}>Retry</button></div>}
-        {current ? <Workspace key={current.id} current={current} update={update?.id === current.id ? update : undefined}
-          onReplace={() => setDialog('replace')} onExport={() => setDialog('export')} onCompare={() => void refresh()} />
+        {current ? <Workspace key={`${current.id}:${workspaceKey}`} current={current} update={update?.id === current.id ? update : undefined}
+          onReplace={() => setDialog('replace')} onExport={() => setDialog('export')}
+          onPreset={() => setDialog('preset')} onProject={() => setDialog('project')} onCompare={() => void refresh()} />
           : <div className="empty-workspace"><AudioLines /><h1>{loaded ? 'Patch workspace' : 'Loading studio…'}</h1>
+            {loaded && browserMode && <p>Start from a preset or import a project ZIP. Your work stays in this browser.</p>}
             {loaded && !error && <button className="button primary" onClick={() => setDialog('new')}><Plus /> New sound</button>}</div>}
       </main>
     </div>
-    {(dialog === 'new' || (dialog === 'replace' && current)) &&
-      <ImportDialog existing={dialog === 'replace' ? current : undefined} onClose={() => setDialog(undefined)} onSaved={imported} />}
+    {(dialog === 'new' || ((dialog === 'replace' || dialog === 'preset') && current)) &&
+      <ImportDialog existing={dialog === 'new' ? undefined : current} presetOnly={dialog === 'preset'} onClose={() => setDialog(undefined)} onSaved={id => imported(id, dialog === 'preset')} />}
+    {(dialog === 'import' || (dialog === 'project' && current)) &&
+      <ProjectDialog project={dialog === 'project' ? current : undefined} onClose={() => setDialog(undefined)} onImported={imported} />}
     {dialog === 'export' && current && <ExportDialog id={current.id} mode={current.mode} onClose={() => setDialog(undefined)} />}
   </>;
 }
 
-function Workspace({ current, update, onReplace, onExport, onCompare }: {
+function Workspace({ current, update, onReplace, onExport, onPreset, onProject, onCompare }: {
   current: LibraryPatch;
   update?: Update & { revision: number };
   onReplace: () => void;
   onExport: () => void;
+  onPreset: () => void;
+  onProject: () => void;
   onCompare: () => void;
 }) {
   const { id } = current;
@@ -175,8 +186,8 @@ function Workspace({ current, update, onReplace, onExport, onCompare }: {
     const controller = new AbortController();
     loadAbort.current = controller;
     try {
-      const status = await request<StudioPatch>(`${patchApi(id)}/studio`, { signal: controller.signal });
-      if (version !== loadVersion.current) return;
+      const status = await studioPatch(id, controller.signal);
+      if (version !== loadVersion.current || controller.signal.aborted) return;
       setStudio(status);
       setError(status.patchError ?? '');
 
@@ -270,6 +281,7 @@ function Workspace({ current, update, onReplace, onExport, onCompare }: {
     try {
       await saveSettings(id, values);
       if (version === editVersion.current) setDirty(false);
+      if (browserMode) { await reload('settings.json'); onCompare(); }
       return true;
     } catch (cause) {
       setError(message(cause));
@@ -381,6 +393,10 @@ function Workspace({ current, update, onReplace, onExport, onCompare }: {
       </div>
       <div className="workspace-actions">
         <button className="button" onClick={onReplace}><Upload /> {current.hasReference ? 'Replace reference' : 'Add reference'}</button>
+        <button className="button" disabled={saving || (!current.hasReference && !patch)} onClick={() => {
+          if (patch) void persist().then(saved => { if (saved) onProject(); });
+          else onProject();
+        }}><Archive /> Project ZIP</button>
         <button className="button" disabled={!patch || saving} onClick={() => { void persist().then(saved => { if (saved) onExport(); }); }}><Download /> Export</button>
         <button className="button primary" disabled={!canCompare || busy} onClick={() => void runComparison(sweep)}>
           <RotateCw className={busy ? 'spin' : undefined} /> {busy ? 'Comparing…' : 'Compare'}
@@ -388,7 +404,10 @@ function Workspace({ current, update, onReplace, onExport, onCompare }: {
       </div>
     </div>
     {error && <p className="error workspace-error" role="alert">{error}</p>}
-    {studio && !studio.hasPatch && <div className="notice">Reference ready. Add <code>patches/{id}/patch.ts</code> to start synthesizing.</div>}
+    {studio && !studio.hasPatch && <div className="notice">
+      {browserMode ? <>Reference ready. <button className="button" onClick={onPreset}>Choose starting preset</button></>
+        : <>Reference ready. Add <code>patches/{id}/patch.ts</code> to start synthesizing.</>}
+    </div>}
     <div className="workspace-grid">
       <div className="main-column">
         <Waveform reference={reference} synthesis={comparison && rendered ? rendered : preview} audition={audition}

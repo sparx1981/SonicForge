@@ -3,8 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { settingsFor } from '../shared/parameters.js';
+import { packProject, unpackProject } from '../shared/project.js';
 import { zipSync } from 'fflate';
-import { presets } from './presets.js';
+import { presets, presetSource } from './presets.js';
 import { exportGuide } from './export-guide.js';
 import { build } from 'esbuild';
 import { OfflineAudioContext } from 'web-audio-engine';
@@ -64,16 +66,10 @@ export function createFromPreset(id: string, presetId: string) {
     if (await exists(folder)) throw new Error('A patch with this ID already exists.');
     const temporary = await mkdtemp(join(patches, '.preset-'));
     try {
-      let source: string;
-      if ('starter' in preset) {
-        source = (await readFile(join(root, 'patches', preset.starter, 'patch.ts'), 'utf8'))
-          .replace(/id: '[^']+', name: '[^']+'/, `id: ${JSON.stringify(id)}, name: ${JSON.stringify(preset.name)}`);
-      } else {
-        const duration = { 'ui-click': 0.06, pickup: 0.36, whoosh: 0.48 }[preset.id];
-        const template = await readFile(join(root, 'server', 'templates', 'one-shot.txt'), 'utf8');
-        source = template.replace('__ID__', JSON.stringify(id)).replace('__NAME__', JSON.stringify(preset.name))
-          .replace('__DURATION__', String(duration)).replace('__KIND__', JSON.stringify(preset.id));
-      }
+      const path = 'starter' in preset
+        ? join(root, 'patches', preset.starter, 'patch.ts')
+        : join(root, 'server', 'templates', 'one-shot.txt');
+      const source = presetSource(preset, id, await readFile(path, 'utf8'));
       await writeFile(join(temporary, 'patch.ts'), source);
       await writeFile(join(temporary, 'meta.json'), json({ id, name: preset.name, mode: preset.mode }));
       await rename(temporary, folder);
@@ -89,19 +85,12 @@ async function savedSettings(folder: string): Promise<Record<string, number>> {
   return await exists(file) ? readJson(file) : {};
 }
 
-function parameterValues(patch: Patch, values: Record<string, number>) {
-  return Object.fromEntries(patch.metadata.params.map(param => {
-    const value = values[param.id];
-    return [param.id, Math.max(param.min, Math.min(param.max, Number.isFinite(value) ? value : param.default))];
-  }));
-}
-
 export function saveSettings(id: string, input: Record<string, number>) {
   return serialize(id, async () => {
     const folder = patchFolder(id);
     const patch = await loadPatch(id);
-    const values = parameterValues(patch, input);
-    const previous = parameterValues(patch, await savedSettings(folder));
+    const values = settingsFor(patch.metadata, input);
+    const previous = settingsFor(patch.metadata, await savedSettings(folder));
     if (JSON.stringify(values) !== JSON.stringify(previous)) {
       await atomicWrite(join(folder, 'settings.json'), json(values));
     }
@@ -171,6 +160,61 @@ export async function studioPatch(id: string) {
       reference: reference ? await readReference(folder) : null,
       comparison: await isComparisonCurrent(comparison, patchFile) ? await readJson(comparison) : null,
     };
+  });
+}
+
+export async function exportProject(id: string, includeReference: boolean) {
+  return serialize(id, async () => {
+    const folder = patchFolder(id);
+    const patchFile = join(folder, 'patch.ts');
+    const hasPatch = await exists(patchFile);
+    const referencePath = includeReference ? await referenceFile(folder) : undefined;
+    if (!hasPatch && !referencePath) throw new Error('Include the reference for a project without a patch.');
+    const identity = hasPatch ? (await loadPatch(id)).metadata : await readJson(join(folder, 'meta.json'));
+    return packProject({
+      manifest: { version: 1, id, name: identity.name, mode: identity.mode, settings: await savedSettings(folder) },
+      source: hasPatch ? await readFile(patchFile, 'utf8') : undefined,
+      script: hasPatch ? await bundle(id) : undefined,
+      reference: referencePath ? await readFile(referencePath) : undefined,
+    });
+  });
+}
+
+export function importProject(bytes: Uint8Array, trusted: boolean) {
+  const project = unpackProject(bytes);
+  const { id, name, mode, settings } = project.manifest;
+  if (project.source && !trusted) throw new Error('Confirm that you trust the patch code in this project.');
+  return serialize(id, async () => {
+    const folder = patchFolder(id);
+    await mkdir(patches, { recursive: true });
+    if (await exists(folder)) throw new Error('A project with this ID already exists in the desktop library.');
+    const staging = await mkdtemp(join(patches, '.project-'));
+    try {
+      await writeFile(join(staging, 'meta.json'), json({ id, name, mode }));
+      if (project.source) {
+        const source = join(staging, 'patch.ts');
+        await writeFile(source, project.source);
+        // Resolve local imports before publishing a portable project in the library.
+        try {
+          await build({ entryPoints: [source], bundle: true, platform: 'browser', write: false, logLevel: 'silent' });
+        } catch {
+          // A project can be exported from a patch with local helpers. Preserve the original for editing.
+          await writeFile(join(staging, 'original-patch.ts.txt'), project.source);
+          await writeFile(source, project.script!);
+        }
+        await writeFile(join(staging, 'settings.json'), json(settings));
+      }
+      if (project.reference) {
+        const reference = join(staging, 'reference.wav');
+        await writeFile(reference, project.reference);
+        const pcm = await decode(reference);
+        await writeFile(join(staging, 'analysis.json'), json(analyze(pcm)));
+      }
+      await rename(staging, folder);
+      return { id };
+    } finally {
+      await rm(staging, { recursive: true, force: true });
+    }
   });
 }
 
@@ -261,9 +305,7 @@ export async function getReferenceAnalysis(id: string) {
 export async function render(patch: Patch, initial: Record<string, number> = {}, automation: AutomationPoint[] = []): Promise<PCM> {
   const { durationSec, mode, params } = patch.metadata;
   const context = new OfflineAudioContext(2, Math.ceil(durationSec * sampleRate), sampleRate);
-  const values = Object.fromEntries(params.map(param => [
-    param.id, Math.max(param.min, Math.min(param.max, initial[param.id] ?? param.default)),
-  ]));
+  const values = settingsFor(patch.metadata, initial);
   const blocks = new Map<number, AutomationPoint[]>();
   for (const point of [...automation].sort((a, b) => a.time - b.time)) {
     const param = params.find(item => item.id === point.id);
@@ -340,7 +382,7 @@ async function exportAudio(folder: string, name: string, pcm: PCM) {
 export function exportPatch(id: string, target: ExportTarget, variations = 1, overrides?: Record<string, number>) {
   return serialize(id, async () => {
     const patch = await loadPatch(id);
-    const values = parameterValues(patch, { ...await savedSettings(patchFolder(id)), ...overrides });
+    const values = settingsFor(patch.metadata, { ...await savedSettings(patchFolder(id)), ...overrides });
     const destination = join(exportsDir, id, target);
     await mkdir(destination, { recursive: true });
     const folder = await mkdtemp(join(destination, 'export-'));

@@ -26,6 +26,24 @@ Use `npm run dev` to develop the studio without a separate build. The app and AP
 4. Use **Rapid fire** or **Sweep** to hear the patch under game-like conditions. **Save settings** stores the values in `patches/<id>/settings.json`. Use **Reset to preset** to restore the source defaults.
 5. Choose **Export** to save the current settings and prepare a ZIP with the assets and integration instructions. Individual files are available alongside the ZIP.
 
+## Browser-only studio
+
+```sh
+npm ci
+npm run build:browser
+npm run preview:browser
+```
+
+The preview command prints a local address. For Vercel, import this repository and leave `SONICFORGE_BACKEND_URL` unset. The deployment builds and serves `client/browser-dist` as static files. The browser edition starts with an empty library and the five built-in presets available under **New sound**.
+
+- Import an audio file your browser can decode, then **Choose starting preset**, or start from a preset and **Add reference**. Compare the reference against the tuned patch using the browser's offline renderer.
+- Save settings to the current browser's IndexedDB. Project data stays with that browser profile and site origin. Clearing site data removes the library, so keep a project ZIP for work you want to retain.
+- **Export** bundles Web Audio JavaScript or Android one-shot WAV files. For Ogg and Android loop stems, transfer the project to the desktop edition.
+- **Project ZIP** includes the patch and saved settings. Check **Include reference audio** if you want the reference to travel with the project. Use **Import project** in the desktop studio to add it to the library that MCP reads. Only import project ZIPs with code you trust.
+- After local edits or MCP-assisted refinement, export a fresh project ZIP in the desktop studio and import it on the original device. The browser import dialog lets you explicitly replace an existing project. Desktop imports require an unused ID to protect local patch files.
+
+Run `npm run test:browser` with Playwright's Chromium or set `CHROMIUM_PATH` to your browser binary. The test covers transfer from the static browser build to the desktop MCP server and back, while blocking all API requests from the browser-only page.
+
 ## Connect an assistant
 
 Open or reload this repository as a trusted project in Codex or Claude Code after running `npm ci`. The project config registers the `sonicforge` stdio server. Codex reads `.codex/config.toml` and `AGENTS.md`. Claude Code reads `.mcp.json` and `CLAUDE.md`. Keep the two guides identical. The MCP server runs independently of the HTTP API.
@@ -52,7 +70,7 @@ Generated reference, analysis, comparison, preview, and export files are ignored
 
 ## Hosted studio
 
-The split deployment uses Vercel for the static UI and a single Docker backend with FFmpeg and a persistent disk. The included [Render Blueprint](render.yaml) uses a paid Starter service and mounts a 1 GB disk at `/data`. The Dockerfile also works with other container hosts that support persistent volumes. Keep the backend at one replica so all requests and file-watch events use the same data.
+The optional split deployment uses Vercel for the static UI and a single Docker backend with FFmpeg and a persistent disk. The included [Render Blueprint](render.yaml) uses a paid Starter service and mounts a 1 GB disk at `/data`. The Dockerfile also works with other container hosts that support persistent volumes. Keep the backend at one replica so all requests and file-watch events use the same data.
 
 1. Create a Vercel project from this repository and choose its canonical HTTPS domain. Use Node.js 24 and keep the repository root as the project root. The first Vercel deployment needs the backend URL.
 2. Deploy the Render Blueprint from the same Git branch. Set `SONICFORGE_PUBLIC_URL` to the canonical Vercel origin, with no path. Generate a random `SONICFORGE_PROXY_KEY` of at least 32 characters. Render generates a separate `SONICFORGE_ACCESS_KEY`, which you use to sign in to SonicForge.

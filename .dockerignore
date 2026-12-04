@@ -12,3 +12,5 @@
 !patches/engine-loop/patch.ts
 !patches/engine-loop/meta.json
 !patches/engine-loop/demo.wav
+!shared/
+!shared/**

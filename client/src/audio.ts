@@ -1,29 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Patch, SoundInstance } from '../../server/types.js';
-import { patchApi } from './api.js';
+import { browserMode, browserStudio, patchApi } from './api.js';
+
+import { decodeBrowserAudio, renderBrowser } from './browser-render.js';
 
 export type Source = 'reference' | 'synth';
-const sampleRate = 44100;
 
 export async function readAudio(id: string, source: 'reference' | 'preview', signal: AbortSignal) {
+  if (browserMode) return (await browserStudio()).readAudio(id, source);
   const response = await fetch(`${patchApi(id)}/audio/${source}`, { signal });
   if (!response.ok) throw new Error(`Could not load ${source} audio.`);
-  return new OfflineAudioContext(2, 1, sampleRate).decodeAudioData(await response.arrayBuffer());
+  return decodeBrowserAudio(await response.arrayBuffer());
 }
 
 export async function loadModule(id: string, revision: number): Promise<Patch> {
+  if (browserMode) return (await browserStudio()).loadModule(id);
   const url = `${patchApi(id)}/module.js?v=${revision}`;
   return import(/* @vite-ignore */ url);
 }
 
-export async function renderPreview(patch: Patch, values: Record<string, number> = {}) {
-  const { durationSec, mode } = patch.metadata;
-  const context = new OfflineAudioContext(2, Math.ceil(durationSec * sampleRate), sampleRate);
-  const sound = patch.createSound(context, context.destination, values);
-  sound.start(0);
-  if (mode === 'parametric') sound.stop(durationSec - 0.015);
-  return context.startRendering();
-}
+export const renderPreview = renderBrowser;
 
 type Playing = { stop: () => void; started: number; duration: number; loop: boolean; source: Source };
 

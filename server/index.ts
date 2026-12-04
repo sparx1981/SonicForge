@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { z } from 'zod';
 import { maxInputBytes } from './audio.js';
-import { createFromPreset, saveSettings, exportPatch, getReferenceAnalysis, ingestReference, listPatches, renderAndCompare } from './engine.js';
+import { exportProject, importProject, createFromPreset, saveSettings, exportPatch, getReferenceAnalysis, ingestReference, listPatches, renderAndCompare } from './engine.js';
 import { presets } from './presets.js';
 import { hostedConfig, initializeHostedData, installHostedAccess } from './hosted.js';
 import { studioRoutes } from './studio.js';
@@ -66,6 +66,18 @@ app.post('/api/patches/:id/reference', upload.single('file'), async (req, res) =
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+});
+app.post('/api/projects/import', upload.single('file'), async (req, res) => {
+  if (!req.file) {
+    res.status(400).json({ error: 'Choose a SonicForge project ZIP.' });
+    return;
+  }
+  res.status(201).json(await importProject(req.file.buffer, req.body.trusted === 'true'));
+});
+app.get('/api/patches/:id/project', async (req, res) => {
+  const id = patchId.parse(req.params.id);
+  const archive = await exportProject(id, req.query.reference === '1');
+  res.set('Cache-Control', 'private, no-store').attachment(`${id}.sonicforge.zip`).send(Buffer.from(archive));
 });
 app.post('/api/patches/:id/compare', async (req, res) => {
   const input = z.object({ automation, initialParams }).parse(req.body ?? {});

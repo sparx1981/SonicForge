@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent, ReactNode } from 'react';
 import { Circle, Download, FileAudio, Link2, SlidersHorizontal, Square, X } from 'lucide-react';
 import type { ParamDef, SoundMode } from '../../server/types.js';
-import { createPreset, exportPatch, ingest, request } from './api.js';
+import { browserMode, createPreset, exportPatch, importProject, ingest, listPresets, projectDownload } from './api.js';
 import type { Preset, StudioPatch, Target } from './api.js';
 
 type Values = Record<string, number>;
@@ -104,25 +104,27 @@ function Dialog({ title, children, onClose }: { title: string; children: ReactNo
   </dialog>;
 }
 
-export function ImportDialog({ existing, onClose, onSaved }: {
+export function ImportDialog({ existing, presetOnly = false, onClose, onSaved }: {
   existing?: { id: string; mode: SoundMode };
+  presetOnly?: boolean;
   onClose: () => void;
   onSaved: (id: string) => void;
 }) {
   const [id, setId] = useState(existing?.id ?? '');
   const [mode, setMode] = useState<SoundMode>(existing?.mode ?? 'one-shot');
-  const [kind, setKind] = useState<'preset' | 'file' | 'url'>(existing ? 'file' : 'preset');
+  const [kind, setKind] = useState<'preset' | 'file' | 'url'>(existing && !presetOnly ? 'file' : 'preset');
   const [presets, setPresets] = useState<Preset[]>([]);
   const [preset, setPreset] = useState('');
   useEffect(() => {
-    if (existing) return;
+    if (existing && !presetOnly) return;
     const controller = new AbortController();
-    void request<Preset[]>('/api/presets', { signal: controller.signal }).then(items => {
-      setPresets(items);
-      setPreset(items[0]?.id ?? '');
+    void listPresets(controller.signal).then(items => {
+      const available = presetOnly ? items.filter(item => item.mode === existing?.mode) : items;
+      setPresets(available);
+      setPreset(available[0]?.id ?? '');
     }).catch(cause => { if (!controller.signal.aborted) setError(String(cause)); });
     return () => controller.abort();
-  }, [existing]);
+  }, [existing, presetOnly]);
   const [file, setFile] = useState<File | null>(null);
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
@@ -143,7 +145,7 @@ export function ImportDialog({ existing, onClose, onSaved }: {
       setBusy(false);
     }
   }
-  return <Dialog title={existing ? 'Replace reference' : 'New sound'} onClose={onClose}>
+  return <Dialog title={presetOnly ? 'Choose starting preset' : existing ? 'Replace reference' : 'New sound'} onClose={onClose}>
     <form onSubmit={submit} className="dialog-form">
       {!existing && <>
         <label>Patch ID<input value={id} pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={80}
@@ -152,11 +154,11 @@ export function ImportDialog({ existing, onClose, onSaved }: {
           <option value="one-shot">One-shot</option><option value="parametric">Parametric</option>
         </select></label>}
       </>}
-      <div className="segment" aria-label="Sound source">
+      {!presetOnly && <div className="segment" aria-label="Sound source">
         {!existing && <button type="button" aria-pressed={kind === 'preset'} onClick={() => setKind('preset')}><SlidersHorizontal /> Preset</button>}
         <button type="button" aria-pressed={kind === 'file'} onClick={() => setKind('file')}><FileAudio /> Audio file</button>
-        <button type="button" aria-pressed={kind === 'url'} onClick={() => setKind('url')}><Link2 /> URL</button>
-      </div>
+        {!browserMode && <button type="button" aria-pressed={kind === 'url'} onClick={() => setKind('url')}><Link2 /> URL</button>}
+      </div>}
       {kind === 'preset' ? <label>Sound preset<select value={preset} onChange={event => setPreset(event.target.value)}>
         {presets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label> : kind === 'file' ? <label>Reference audio<input type="file" accept=".wav,.mp3,.ogg,audio/wav,audio/mpeg,audio/ogg"
@@ -168,7 +170,7 @@ export function ImportDialog({ existing, onClose, onSaved }: {
       <div className="dialog-actions">
         <button type="button" className="button" onClick={onClose}>Cancel</button>
         <button className="button primary" disabled={busy || !(kind === 'preset' ? preset : kind === 'file' ? file : url.trim())}>
-          {busy ? 'Working…' : kind === 'preset' ? 'Create sound' : 'Analyze reference'}
+          {busy ? 'Working…' : presetOnly ? 'Apply preset' : kind === 'preset' ? 'Create sound' : 'Analyze reference'}
         </button>
       </div>
     </form>
@@ -181,6 +183,9 @@ export function ExportDialog({ id, mode, onClose }: { id: string; mode: SoundMod
   const [downloads, setDownloads] = useState<{ name: string; url: string }[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  useEffect(() => () => {
+    downloads.forEach(file => { if (file.url.startsWith('blob:')) URL.revokeObjectURL(file.url); });
+  }, [downloads]);
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -197,10 +202,10 @@ export function ExportDialog({ id, mode, onClose }: { id: string; mode: SoundMod
   return <Dialog title="Export patch" onClose={onClose}>
     <form className="dialog-form" onSubmit={submit}>
       <label>Target<select value={target} onChange={event => { setTarget(event.target.value as Target); setDownloads([]); }}>
-        <option value="web">Web · JavaScript & TypeScript</option>
+        <option value="web">{browserMode ? "Web · JavaScript modules" : "Web · JavaScript & TypeScript"}</option>
         {mode === 'one-shot'
-          ? <option value="android-oneshot">Android · WAV & Ogg one-shots</option>
-          : <option value="android-parametric">Android · Loop stems & manifest</option>}
+          ? <option value="android-oneshot">{browserMode ? "Android · WAV one-shots" : "Android · WAV & Ogg one-shots"}</option>
+          : !browserMode && <option value="android-parametric">Android · Loop stems & manifest</option>}
       </select></label>
       {target === 'android-oneshot' && <label>Variations<input min={1} max={16} type="number" required
         value={variations} onChange={event => setVariations(Number(event.target.value))} /></label>}
@@ -209,6 +214,62 @@ export function ExportDialog({ id, mode, onClose }: { id: string; mode: SoundMod
         {downloads.map(file => <li key={file.url}><a className={file.name.endsWith('.zip') ? 'button primary bundle-download' : undefined} href={file.url} download><Download /> {file.name.endsWith('.zip') ? 'Download bundle (.zip)' : file.name}</a></li>)}
       </ul>}
       <div className="dialog-actions"><button className="button primary" disabled={busy}>{busy ? 'Rendering…' : 'Prepare export'}</button></div>
+    </form>
+  </Dialog>;
+}
+
+export function ProjectDialog({ project, onClose, onImported }: {
+  project?: { id: string; hasReference: boolean; hasPatch: boolean };
+  onClose: () => void;
+  onImported: (id: string, replaced?: boolean) => void;
+}) {
+  const [includeReference, setIncludeReference] = useState(!project?.hasPatch);
+  const [file, setFile] = useState<File>();
+  const [trusted, setTrusted] = useState(false);
+  const [replace, setReplace] = useState(false);
+  const [url, setUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      if (project) setUrl(await projectDownload(project.id, includeReference));
+      else if (file) onImported((await importProject(file, trusted, replace)).id, replace);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Dialog title={project ? 'Transfer project' : 'Import project'} onClose={onClose}>
+    <form className="dialog-form" onSubmit={submit}>
+      {project ? <>
+        <p className="quiet">Move this patch and its settings between the browser and desktop SonicForge.</p>
+        {project.hasReference && <label className="check-label">
+          <input type="checkbox" checked={includeReference} disabled={!project.hasPatch}
+            onChange={event => { setIncludeReference(event.target.checked); setUrl(''); }} />
+          Include reference audio
+        </label>}
+      </> : <>
+        <label>Project ZIP<input type="file" accept=".zip,application/zip"
+          onChange={event => setFile(event.target.files?.[0])} required /></label>
+        <label className="check-label"><input type="checkbox" checked={trusted}
+          onChange={event => setTrusted(event.target.checked)} required /> I trust the patch code in this ZIP</label>
+        {browserMode && <label className="check-label"><input type="checkbox" checked={replace}
+          onChange={event => setReplace(event.target.checked)} /> Replace existing project with the same ID</label>}
+      </>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {url && project && <a className="button primary" href={url} download={`${project.id}.sonicforge.zip`}>
+        <Download /> Download project ZIP
+      </a>}
+      <div className="dialog-actions"><button className="button primary" disabled={busy || (!project && (!file || !trusted))}>
+        {busy ? 'Working…' : project ? 'Prepare project ZIP' : 'Import project ZIP'}
+      </button></div>
     </form>
   </Dialog>;
 }

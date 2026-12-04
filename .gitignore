@@ -6,3 +6,5 @@ patches/*/analysis.json
 patches/*/comparison.json
 
 client/dist/
+
+client/browser-dist/
