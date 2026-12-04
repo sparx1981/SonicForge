@@ -22,6 +22,7 @@ export const patchApi = (id: string) => `/api/patches/${encodeURIComponent(id)}`
 
 export async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options);
+  if (response.status === 401) window.location.assign('/api/login');
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     throw new Error(data?.error ?? `Request failed (${response.status}).`);

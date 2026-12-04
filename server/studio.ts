@@ -21,7 +21,7 @@ export function studioRoutes() {
   watcher.on('error', error => console.error('Patch watcher:', error));
 
   router.use((_req, res, next) => {
-    res.set('Cache-Control', 'no-store');
+    res.set('Cache-Control', 'private, no-store, no-transform');
     next();
   });
   router.get('/events', (_req, res) => {

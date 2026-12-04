@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { maxInputBytes } from './audio.js';
 import { createFromPreset, saveSettings, exportPatch, getReferenceAnalysis, ingestReference, listPatches, renderAndCompare } from './engine.js';
 import { presets } from './presets.js';
+import { hostedConfig, initializeHostedData, installHostedAccess } from './hosted.js';
 import { studioRoutes } from './studio.js';
 import { automation, initialParams, mode, patchId, target, variations } from './schemas.js';
 
@@ -17,7 +18,12 @@ const port = Number(process.env.PORT ?? 3000);
 let listeningPort = port;
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: maxInputBytes, files: 1, fields: 5 } });
 
-app.use((req, res, next) => {
+const hosted = hostedConfig();
+app.get('/healthz', (_req, res) => { res.json({ status: 'ok' }); });
+if (hosted) {
+  await initializeHostedData(hosted);
+  installHostedAccess(app, hosted);
+} else app.use((req, res, next) => {
   const hosts = new Set([`localhost:${listeningPort}`, `127.0.0.1:${listeningPort}`]);
   const origin = req.get('origin');
   if (!hosts.has(req.get('host') ?? '') || (origin && !hosts.has(new URL(origin).host))) {
@@ -90,7 +96,7 @@ if (process.argv.includes('--dev')) {
   app.use(express.static(fileURLToPath(new URL('../client/dist/', import.meta.url))));
 }
 app.use(handleError);
-http.listen(port, '127.0.0.1', () => {
+http.listen(port, hosted ? '0.0.0.0' : '127.0.0.1', () => {
   const address = http.address();
   if (address && typeof address !== 'string') listeningPort = address.port;
   console.log(`SonicForge listening on http://127.0.0.1:${listeningPort}`);

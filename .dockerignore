@@ -1,0 +1,14 @@
+**
+!package.json
+!package-lock.json
+!server/
+!server/**
+!patches/
+!patches/kick-ball/
+!patches/kick-ball/patch.ts
+!patches/kick-ball/meta.json
+!patches/kick-ball/demo.wav
+!patches/engine-loop/
+!patches/engine-loop/patch.ts
+!patches/engine-loop/meta.json
+!patches/engine-loop/demo.wav

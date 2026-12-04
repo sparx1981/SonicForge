@@ -49,3 +49,14 @@ The comparison includes the weighted score, component scores, signed deltas, dia
 | `POST /api/patches/:id/export` | JSON `target` and optional `variations` |
 
 Generated reference, analysis, comparison, preview, and export files are ignored by Git. The tests use synthesized fixtures so they can run without licensed samples or network access. To judge the scoring against real sounds, use a small set of references you have permission to use and record listening notes alongside scores.
+
+## Hosted studio
+
+The split deployment uses Vercel for the static UI and a single Docker backend with FFmpeg and a persistent disk. The included [Render Blueprint](render.yaml) uses a paid Starter service and mounts a 1 GB disk at `/data`. The Dockerfile also works with other container hosts that support persistent volumes. Keep the backend at one replica so all requests and file-watch events use the same data.
+
+1. Create a Vercel project from this repository and choose its canonical HTTPS domain. Use Node.js 24 and keep the repository root as the project root. The first Vercel deployment needs the backend URL.
+2. Deploy the Render Blueprint from the same Git branch. Set `SONICFORGE_PUBLIC_URL` to the canonical Vercel origin, with no path. Generate a random `SONICFORGE_PROXY_KEY` of at least 32 characters. Render generates a separate `SONICFORGE_ACCESS_KEY`, which you use to sign in to SonicForge.
+3. In the Vercel project, set `SONICFORGE_BACKEND_URL` to the Render HTTPS origin and `SONICFORGE_PROXY_KEY` to the same secret set on Render. Deploy to the canonical domain. The Vercel rewrite keeps the UI and API on the same browser origin and adds the proxy key server-side. Never prefix either secret with `VITE_`.
+4. Open the Vercel URL and sign in using the Render dashboard’s `SONICFORGE_ACCESS_KEY`. Try a preset and export a ZIP to check the hosted workflow. The backend's `/healthz` endpoint is available for health checks without a key.
+
+The hosted workspace is single-user. It seeds the two original demo patches on first boot and keeps edits, uploads, settings, and exports on the attached disk. Each Vercel domain that needs independent testing requires a matching backend origin configuration. No repository or deployment secret is required for local development.

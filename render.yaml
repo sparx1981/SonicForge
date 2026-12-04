@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: sonicforge-backend
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeployTrigger: 'off'
+    disk:
+      name: sonicforge-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: SONICFORGE_PUBLIC_URL
+        sync: false
+      - key: SONICFORGE_PROXY_KEY
+        sync: false
+      - key: SONICFORGE_ACCESS_KEY
+        generateValue: true
