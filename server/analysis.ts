@@ -36,7 +36,7 @@ function spectrum(frame: Float64Array) {
 
 function estimatePitch(samples: Float64Array, start: number, end: number, rate: number) {
   const stride = 4;
-  const minLag = Math.ceil(rate / stride / 1200);
+  const minLag = Math.max(2, Math.floor(rate / stride / 2400));
   const maxLag = Math.min(Math.floor(rate / stride / 45), Math.floor((end - start) / stride / 2));
   const count = Math.min(512, Math.floor((end - start) / stride) - maxLag);
   if (maxLag <= minLag || count < 32) return null;
@@ -54,7 +54,10 @@ function estimatePitch(samples: Float64Array, start: number, end: number, rate: 
   }
   for (let lag = minLag; lag < maxLag; lag++) {
     if (scores[lag] >= 0.8 && scores[lag] > scores[lag - 1] && scores[lag] >= scores[lag + 1]) {
-      return rate / stride / lag;
+      const left = scores[lag - 1];
+      const right = scores[lag + 1];
+      const correction = (left - right) / (2 * (left - 2 * scores[lag] + right));
+      return rate / stride / (lag + correction);
     }
   }
   return null;
@@ -62,15 +65,24 @@ function estimatePitch(samples: Float64Array, start: number, end: number, rate: 
 
 export function analyze({ sampleRate, channels }: PCM) {
   const length = channels[0].length;
-  const mono = Float64Array.from(channels[0], (_, i) => mean(channels.map(channel => channel[i])));
+  const mono = new Float64Array(length);
+  const energy = new Float64Array(length);
   let peak = 0, peakIndex = 0, power = 0;
   for (let i = 0; i < length; i++) {
-    const amplitude = Math.max(...channels.map(channel => Math.abs(channel[i])));
+    let amplitude = 0, sum = 0, squares = 0;
+    for (const channel of channels) {
+      const sample = channel[i];
+      amplitude = Math.max(amplitude, Math.abs(sample));
+      sum += sample;
+      squares += sample * sample;
+    }
+    mono[i] = sum / channels.length;
+    energy[i] = squares / channels.length;
+    power += energy[i];
     if (amplitude > peak) {
       peak = amplitude;
       peakIndex = i;
     }
-    power += mean(channels.map(channel => channel[i] ** 2));
   }
   const threshold = Math.max(0.0001, peak * 0.01);
   const active = (i: number) => channels.some(channel => Math.abs(channel[i]) >= threshold);
@@ -90,9 +102,9 @@ export function analyze({ sampleRate, channels }: PCM) {
   for (let bucket = 0; bucket < 40; bucket++) {
     const from = start + Math.floor((end - start) * bucket / 40);
     const to = start + Math.floor((end - start) * (bucket + 1) / 40);
-    let energy = 0;
-    for (let i = from; i < to; i++) energy += mean(channels.map(channel => channel[i] ** 2));
-    envelope.push(Math.sqrt(energy / Math.max(1, to - from)));
+    let bucketEnergy = 0;
+    for (let i = from; i < to; i++) bucketEnergy += energy[i];
+    envelope.push(Math.sqrt(bucketEnergy / Math.max(1, to - from)));
     const size = 4096;
     const center = Math.floor((from + to) / 2);
     const powers = new Float64Array(size / 2);

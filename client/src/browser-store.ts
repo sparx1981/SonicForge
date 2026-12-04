@@ -45,14 +45,37 @@ async function transaction<T>(mode: IDBTransactionMode, run: (table: IDBObjectSt
   return value;
 }
 
-export const allProjects = () => transaction('readonly', async table => result<StoredProject[]>(table.getAll()));
+export const projectIds = () => transaction('readonly', async table =>
+  (await result(table.getAllKeys())).map(String));
 export const getProject = (id: string) => transaction('readonly', async table => result<StoredProject | undefined>(table.get(id)));
 
-export async function updateProject(id: string, update: (previous: StoredProject | undefined) => StoredProject) {
-  return transaction('readwrite', async table => {
-    const previous = await result<StoredProject | undefined>(table.get(id));
-    const next = update(previous);
-    await result(table.put(next));
-    return next;
-  });
+export function projectSummaries<T>(summarize: (project: StoredProject) => T) {
+  return transaction('readonly', table => new Promise<T[]>((resolve, reject) => {
+    const items: T[] = [];
+    const cursor = table.openCursor();
+    cursor.onerror = () => reject(cursor.error);
+    cursor.onsuccess = () => {
+      if (!cursor.result) { resolve(items); return; }
+      items.push(summarize(cursor.result.value));
+      cursor.result.continue();
+    };
+  }));
+}
+
+export function updateProject(id: string, update: (previous: StoredProject | undefined) => StoredProject) {
+  return transaction('readwrite', table => new Promise<StoredProject>((resolve, reject) => {
+    const read = table.get(id);
+    read.onerror = () => reject(read.error);
+    read.onsuccess = () => {
+      try {
+        const next = update(read.result);
+        // Queue the write in the same IndexedDB callback. Some browsers close idle transactions eagerly.
+        const write = table.put(next);
+        write.onsuccess = () => resolve(next);
+        write.onerror = () => reject(write.error);
+      } catch (cause) {
+        reject(cause);
+      }
+    };
+  }));
 }

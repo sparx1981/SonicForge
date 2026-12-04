@@ -9,7 +9,7 @@ import type { ReferenceSegment } from '../../shared/pcm.js';
 import { maxDurationSec, maxInputBytes, normalize, wavBytes } from '../../shared/pcm.js';
 import { packProject, patchMetadataSchema, projectId, projectLimit, unpackProject } from '../../shared/project.js';
 import { settingsFor } from '../../shared/parameters.js';
-import { allProjects, getProject, updateProject } from './browser-store.js';
+import { getProject, projectIds, projectSummaries, updateProject } from './browser-store.js';
 import type { StoredProject } from './browser-store.js';
 import { decodeBrowserAudio, renderBrowser, toPCM } from './browser-render.js';
 import type { Target } from './api.js';
@@ -28,7 +28,7 @@ function requireProject(project: StoredProject | undefined): StoredProject {
 }
 
 export async function listPatches() {
-  return (await allProjects()).map(project => ({
+  return projectSummaries(project => ({
     id: project.id, name: project.manifest.name, mode: project.manifest.mode,
     score: project.comparison?.score ?? null, hasPatch: Boolean(project.script), hasReference: Boolean(project.reference),
   }));
@@ -155,21 +155,29 @@ export async function comparePatch(id: string, automation?: AutomationPoint[], i
   return comparison;
 }
 
-export async function autoMatch(id: string) {
+export async function autoMatch(id: string, progress: (completed: number, total: number) => void, signal: AbortSignal) {
   const source = await get(id);
-  if (!source.analysis || !source.reference) throw new Error('Add a reference before matching.');
-  const result = await matchReference(source.analysis, source.manifest.mode, async patch =>
-    toPCM(await renderBrowser(patch)));
-  const ids = new Set((await allProjects()).map(project => project.id));
+  if (!source.reference) throw new Error('Add a reference before matching.');
+  const audio = await decodeBrowserAudio(source.reference.slice().buffer);
+  signal.throwIfAborted();
+  const analysis = analyze(toPCM(audio));
+  const result = await matchReference(analysis, source.manifest.mode, async patch => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    signal.throwIfAborted();
+    return toPCM(await renderBrowser(patch));
+  }, progress);
+  signal.throwIfAborted();
+  const ids = new Set(await projectIds());
   const nextId = matchId(id, candidate => ids.has(candidate));
   const metadata = { ...result.metadata, id: nextId, name: `${source.manifest.name.slice(0, 140)} · Match` };
   const script = matchedSource(metadata, synthTemplate);
   await updateProject(nextId, previous => {
+    signal.throwIfAborted();
     if (previous) throw new Error('Another match used this ID. Try again.');
     return {
       id: nextId, revision: 1, script, source: '// @ts-nocheck\n' + script,
       manifest: { version: 1, id: nextId, name: metadata.name, mode: metadata.mode, settings: {} },
-      reference: source.reference, analysis: source.analysis,
+      reference: source.reference, analysis,
       comparison: result.comparison, preview: wavBytes(result.pcm),
     };
   });

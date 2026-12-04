@@ -100,6 +100,8 @@ export async function projectDownload(id: string, includeReference: boolean) {
   return URL.createObjectURL(blob);
 }
 
-export const autoMatch = async (id: string): Promise<{ id: string }> => browserMode
-  ? (await browserStudio()).autoMatch(id)
-  : request(`${patchApi(id)}/match`, { method: 'POST' });
+export const autoMatch = async (
+  id: string, progress: (completed: number, total: number) => void, signal: AbortSignal,
+): Promise<{ id: string }> => browserMode
+  ? (await browserStudio()).autoMatch(id, progress, signal)
+  : request(`${patchApi(id)}/match`, { method: 'POST', signal });

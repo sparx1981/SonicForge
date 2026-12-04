@@ -358,7 +358,7 @@ export function autoMatch(id: string) {
     const folder = patchFolder(id);
     const reference = await referenceFile(folder);
     if (!reference) throw new Error('Add a reference before matching.');
-    const analysis = await readReference(folder);
+    const analysis = analyze(await decode(reference));
     const metaFile = join(folder, 'meta.json');
     const info = await exists(metaFile) ? await readJson(metaFile) : (await loadPatch(id)).metadata;
     const result = await matchReference(analysis, info.mode, render);

@@ -259,14 +259,25 @@ function Workspace({ current, update, onReplace, onExport, onPreset, onMatched, 
   }, [patch, values]);
 
   const [matching, setMatching] = useState(false);
+  const [matchProgress, setMatchProgress] = useState<{ completed: number; total: number }>();
+  const matchRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => matchRequest.current?.abort(), []);
   async function runMatch() {
+    if (matchRequest.current) return;
+    const controller = new AbortController();
+    matchRequest.current = controller;
     setMatching(true);
+    setMatchProgress(undefined);
     setError('');
     try {
-      onMatched((await autoMatch(id)).id);
+      const { id: matchedId } = await autoMatch(id, (completed, total) => {
+        if (!controller.signal.aborted) setMatchProgress({ completed, total });
+      }, controller.signal);
+      if (!controller.signal.aborted) onMatched(matchedId);
     } catch (cause) {
-      setError(message(cause));
+      if (!controller.signal.aborted) setError(message(cause));
     } finally {
+      matchRequest.current = null;
       setMatching(false);
     }
   }
@@ -419,7 +430,10 @@ function Workspace({ current, update, onReplace, onExport, onPreset, onMatched, 
         </button>
       </div>
     </div>
-    {matching && <p className="notice" role="status">Rendering and comparing synthesis candidates. The best candidate will open as a new patch.</p>}
+    {matching && <div className="notice">
+      <span role="status">{matchProgress ? `Compared ${matchProgress.completed} of ${matchProgress.total} candidates.` : 'Rendering and comparing candidates…'}</span>
+      {browserMode && <button className="button" onClick={() => matchRequest.current?.abort()}>Cancel match</button>}
+    </div>}
     {error && <p className="error workspace-error" role="alert">{error}</p>}
     {studio && !studio.hasPatch && <div className="notice">
       Reference ready. Choose Match sound to generate a layered patch.

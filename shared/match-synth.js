@@ -37,9 +37,12 @@ export function makeSound(metadata) {
     bodyGain.gain.value = values.body * 0.36;
     ringGain.gain.value = values.ring * 0.19;
     noiseGain.gain.value = values.noise * 0.30;
+    const texture = ctx.createBiquadFilter();
+    texture.type = metadata.noiseType ?? 'lowpass';
+    texture.frequency.value = metadata.noiseFrequency ?? 14000;
     body.connect(bodyGain).connect(filter);
     ring.connect(ringGain).connect(filter);
-    noise.connect(noiseGain).connect(filter);
+    noise.connect(texture).connect(noiseGain).connect(filter);
     const continuous = metadata.mode === 'parametric';
     return {
       start(time = ctx.currentTime) {
@@ -49,8 +52,10 @@ export function makeSound(metadata) {
         body.frequency.setValueAtTime(values.pitch, endAttack + 0.035);
         ring.frequency.value = values.pitch * 2.76;
         contour.gain.setValueAtTime(0, time);
-        contour.gain.linearRampToValueAtTime(1, endAttack);
-        contour.gain.setValueAtTime(1, endAttack);
+        if (!metadata.envelope || continuous) {
+          contour.gain.linearRampToValueAtTime(1, endAttack);
+          contour.gain.setValueAtTime(1, endAttack);
+        }
         click.gain.setValueAtTime(0, time);
         click.gain.linearRampToValueAtTime(1, time + 0.002);
         click.gain.exponentialRampToValueAtTime(0.0001, time + 0.014);
@@ -60,7 +65,18 @@ export function makeSound(metadata) {
         noise.start(time);
         if (!continuous) {
           const end = Math.min(time + metadata.durationSec, endAttack + values.decay / 1000);
-          contour.gain.exponentialRampToValueAtTime(0.0001, end);
+          if (metadata.envelope) {
+            const onset = metadata.envelopeAttack;
+            metadata.envelope.forEach((value, index) => {
+              const fraction = (index + 0.25) / metadata.envelope.length;
+              const at = fraction <= onset ? time + (endAttack - time) * fraction / onset
+                : endAttack + (end - endAttack) * (fraction - onset) / (1 - onset);
+              contour.gain.linearRampToValueAtTime(value, at);
+            });
+            contour.gain.linearRampToValueAtTime(0, end);
+          } else {
+            contour.gain.exponentialRampToValueAtTime(0.0001, end);
+          }
           body.stop(end);
           ring.stop(end);
           noise.stop(end);
