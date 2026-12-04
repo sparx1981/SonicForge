@@ -67,7 +67,7 @@ test('studio uploads, reloads patches, auditions, compares, and exports', { time
     }
 
     await page.getByRole('button', { name: 'New sound' }).click();
-    await page.getByRole('button', { name: 'Audio file' }).click();
+    await page.getByRole('button', { name: 'Audio or video' }).click();
     await page.getByLabel('Patch ID').fill('browser-check');
     await page.getByLabel('Reference audio').setInputFiles('patches/kick-ball/demo.wav');
     await page.getByRole('button', { name: 'Analyze reference' }).click();

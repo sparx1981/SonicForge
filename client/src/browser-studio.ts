@@ -1,8 +1,11 @@
+import synthTemplate from '../../shared/match-synth.js?raw';
+import { matchId, matchedSource, matchReference } from '../../shared/auto-match.js';
 import presetsAssets from 'virtual:sonicforge-presets';
 import { strToU8, zipSync } from 'fflate';
 import { analyze, compare } from '../../server/analysis.js';
 import { presets, presetSource } from '../../server/presets.js';
 import type { AutomationPoint, Patch, SoundMode } from '../../server/types.js';
+import type { ReferenceSegment } from '../../shared/pcm.js';
 import { maxDurationSec, maxInputBytes, normalize, wavBytes } from '../../shared/pcm.js';
 import { packProject, patchMetadataSchema, projectId, projectLimit, unpackProject } from '../../shared/project.js';
 import { settingsFor } from '../../shared/parameters.js';
@@ -81,18 +84,24 @@ export async function createPreset(id: string, presetId: string) {
   return { id };
 }
 
-export async function ingest(id: string, mode: SoundMode, file: File | string) {
+export async function ingest(id: string, mode: SoundMode, file: File | string, segment?: ReferenceSegment) {
   projectId.parse(id);
   if (typeof file === 'string') throw new Error('Choose an audio file from this device.');
-  if (file.size > maxInputBytes) throw new Error('Audio file exceeds 32 MiB.');
+  if (file.size > maxInputBytes) throw new Error('Reference file exceeds 32 MiB.');
   let decoded: AudioBuffer;
   try {
     decoded = await decodeBrowserAudio(await file.arrayBuffer());
   } catch {
-    throw new Error('This browser could not decode the file. Try a WAV reference.');
+    throw new Error('This browser could not decode an audio track from the file. Try a WAV reference or import the clip in desktop SonicForge.');
   }
-  if (!decoded.length || decoded.duration > maxDurationSec) throw new Error('Audio must be between 0 and 30 seconds.');
-  const pcm = normalize(toPCM(decoded));
+  const decodedPCM = toPCM(decoded);
+  const start = Math.floor((segment?.start ?? 0) * decodedPCM.sampleRate);
+  const frames = segment ? Math.floor(segment.length * decodedPCM.sampleRate) : decoded.length;
+  const end = Math.min(decoded.length, start + frames);
+  if (end <= start || (end - start) / decodedPCM.sampleRate > maxDurationSec) {
+    throw new Error('Choose a reference segment within the file and no longer than 30 seconds.');
+  }
+  const pcm = normalize({ ...decodedPCM, channels: decodedPCM.channels.map(channel => channel.subarray(start, end)) });
   const analysis = analyze(pcm);
   const reference = wavBytes(pcm);
   await updateProject(id, previous => {
@@ -144,6 +153,27 @@ export async function comparePatch(id: string, automation?: AutomationPoint[], i
     return { ...previous, preview, comparison };
   });
   return comparison;
+}
+
+export async function autoMatch(id: string) {
+  const source = await get(id);
+  if (!source.analysis || !source.reference) throw new Error('Add a reference before matching.');
+  const result = await matchReference(source.analysis, source.manifest.mode, async patch =>
+    toPCM(await renderBrowser(patch)));
+  const ids = new Set((await allProjects()).map(project => project.id));
+  const nextId = matchId(id, candidate => ids.has(candidate));
+  const metadata = { ...result.metadata, id: nextId, name: `${source.manifest.name.slice(0, 140)} · Match` };
+  const script = matchedSource(metadata, synthTemplate);
+  await updateProject(nextId, previous => {
+    if (previous) throw new Error('Another match used this ID. Try again.');
+    return {
+      id: nextId, revision: 1, script, source: '// @ts-nocheck\n' + script,
+      manifest: { version: 1, id: nextId, name: metadata.name, mode: metadata.mode, settings: {} },
+      reference: source.reference, analysis: source.analysis,
+      comparison: result.comparison, preview: wavBytes(result.pcm),
+    };
+  });
+  return { id: nextId };
 }
 
 export async function exportProject(id: string, includeReference: boolean) {

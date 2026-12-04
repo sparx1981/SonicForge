@@ -1,4 +1,5 @@
 import type { analyze, compare } from '../../server/analysis.js';
+import type { ReferenceSegment } from '../../shared/pcm.js';
 import type { AutomationPoint, PatchMetadata, SoundMode } from '../../server/types.js';
 
 export type Analysis = ReturnType<typeof analyze>;
@@ -52,12 +53,16 @@ export const listPresets = async (signal?: AbortSignal): Promise<Preset[]> => br
 export const studioPatch = async (id: string, signal: AbortSignal): Promise<StudioPatch> => browserMode
   ? (await browserStudio()).studioPatch(id) : request(`${patchApi(id)}/studio`, { signal });
 
-export async function ingest(id: string, mode: SoundMode, source: File | string) {
-  if (browserMode) return (await browserStudio()).ingest(id, mode, source);
-  if (typeof source === 'string') return request(`${patchApi(id)}/reference`, json({ mode, url: source }));
+export async function ingest(id: string, mode: SoundMode, source: File | string, segment?: ReferenceSegment) {
+  if (browserMode) return (await browserStudio()).ingest(id, mode, source, segment);
+  if (typeof source === 'string') return request(`${patchApi(id)}/reference`, json({ mode, url: source, ...segment }));
   const form = new FormData();
   form.set('mode', mode);
   form.set('file', source);
+  if (segment) {
+    form.set('start', String(segment.start));
+    form.set('length', String(segment.length));
+  }
   return request(`${patchApi(id)}/reference`, { method: 'POST', body: form });
 }
 
@@ -94,3 +99,7 @@ export async function projectDownload(id: string, includeReference: boolean) {
     : await (await checked(`${patchApi(id)}/project?reference=${Number(includeReference)}`)).blob();
   return URL.createObjectURL(blob);
 }
+
+export const autoMatch = async (id: string): Promise<{ id: string }> => browserMode
+  ? (await browserStudio()).autoMatch(id)
+  : request(`${patchApi(id)}/match`, { method: 'POST' });

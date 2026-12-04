@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Activity, Archive, AudioLines, Download, FolderOpen, Gauge, Plus, Radio, Repeat2, RotateCw,
-  Shuffle, Square, Upload, Volume2, Zap,
+  Shuffle, Sparkles, Square, Upload, Volume2, Zap,
 } from 'lucide-react';
 import type { AutomationPoint, Patch } from '../../server/types.js';
 import { analyze } from '../../server/analysis.js';
-import { browserMode, comparePatch, listPatches, saveSettings, studioPatch } from './api.js';
+import { autoMatch, browserMode, comparePatch, listPatches, saveSettings, studioPatch } from './api.js';
 import type { LibraryPatch, StudioPatch } from './api.js';
 import { loadModule, readAudio, renderPreview, useAudition } from './audio.js';
 import type { Source } from './audio.js';
@@ -134,7 +134,7 @@ function Studio() {
         {error && <div role="alert" className="error workspace-error">{error} <button className="button" onClick={() => void refresh()}>Retry</button></div>}
         {current ? <Workspace key={`${current.id}:${workspaceKey}`} current={current} update={update?.id === current.id ? update : undefined}
           onReplace={() => setDialog('replace')} onExport={() => setDialog('export')}
-          onPreset={() => setDialog('preset')} onProject={() => setDialog('project')} onCompare={() => void refresh()} />
+          onPreset={() => setDialog('preset')} onMatched={imported} onProject={() => setDialog('project')} onCompare={() => void refresh()} />
           : <div className="empty-workspace"><AudioLines /><h1>{loaded ? 'Patch workspace' : 'Loading studio…'}</h1>
             {loaded && browserMode && <p>Start from a preset or import a project ZIP. Your work stays in this browser.</p>}
             {loaded && !error && <button className="button primary" onClick={() => setDialog('new')}><Plus /> New sound</button>}</div>}
@@ -148,12 +148,13 @@ function Studio() {
   </>;
 }
 
-function Workspace({ current, update, onReplace, onExport, onPreset, onProject, onCompare }: {
+function Workspace({ current, update, onReplace, onExport, onPreset, onMatched, onProject, onCompare }: {
   current: LibraryPatch;
   update?: Update & { revision: number };
   onReplace: () => void;
   onExport: () => void;
   onPreset: () => void;
+  onMatched: (id: string) => void;
   onProject: () => void;
   onCompare: () => void;
 }) {
@@ -256,6 +257,19 @@ function Workspace({ current, update, onReplace, onExport, onPreset, onProject, 
     }, 155);
     return () => { stale = true; clearTimeout(debounce); };
   }, [patch, values]);
+
+  const [matching, setMatching] = useState(false);
+  async function runMatch() {
+    setMatching(true);
+    setError('');
+    try {
+      onMatched((await autoMatch(id)).id);
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setMatching(false);
+    }
+  }
 
   const runComparison = useCallback(async (automation?: AutomationPoint[]) => {
     if (compareBusy.current) return;
@@ -398,15 +412,18 @@ function Workspace({ current, update, onReplace, onExport, onPreset, onProject, 
           else onProject();
         }}><Archive /> Project ZIP</button>
         <button className="button" disabled={!patch || saving} onClick={() => { void persist().then(saved => { if (saved) onExport(); }); }}><Download /> Export</button>
-        <button className="button primary" disabled={!canCompare || busy} onClick={() => void runComparison(sweep)}>
+        {current.hasReference && <button className={`button ${patch ? '' : 'primary'}`} disabled={matching || busy || recording}
+          onClick={() => void runMatch()}><Sparkles /> {matching ? 'Matching…' : 'Match sound'}</button>}
+        <button className="button primary" disabled={!canCompare || busy || matching} onClick={() => void runComparison(sweep)}>
           <RotateCw className={busy ? 'spin' : undefined} /> {busy ? 'Comparing…' : 'Compare'}
         </button>
       </div>
     </div>
+    {matching && <p className="notice" role="status">Rendering and comparing synthesis candidates. The best candidate will open as a new patch.</p>}
     {error && <p className="error workspace-error" role="alert">{error}</p>}
     {studio && !studio.hasPatch && <div className="notice">
-      {browserMode ? <>Reference ready. <button className="button" onClick={onPreset}>Choose starting preset</button></>
-        : <>Reference ready. Add <code>patches/{id}/patch.ts</code> to start synthesizing.</>}
+      Reference ready. Choose Match sound to generate a layered patch.
+      {browserMode && <> <button className="button" onClick={onPreset}>Choose starting preset</button></>}
     </div>}
     <div className="workspace-grid">
       <div className="main-column">

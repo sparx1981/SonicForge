@@ -40,3 +40,5 @@ export function wavBytes(pcm: PCM): Uint8Array<ArrayBuffer> {
   }
   return output;
 }
+
+export type ReferenceSegment = { start: number; length: number };

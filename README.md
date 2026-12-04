@@ -36,7 +36,8 @@ npm run preview:browser
 
 The preview command prints a local address. For Vercel, import this repository and leave `SONICFORGE_BACKEND_URL` unset. The deployment builds and serves `client/browser-dist` as static files. The browser edition starts with an empty library and the five built-in presets available under **New sound**.
 
-- Import an audio file your browser can decode, then **Choose starting preset**, or start from a preset and **Add reference**. Compare the reference against the tuned patch using the browser's offline renderer.
+- Import an audio file or a video clip whose audio your browser can decode. Use **Use a segment** to set the start and length. Choose **Match sound** on the resulting reference to generate a patch, or choose a preset if you prefer to tune one by hand.
+- **Match sound** renders and scores several pitched, metallic, and filtered noise candidates, then opens the best candidate as a new editable patch. The source patch stays in the library. Use a segment of 10 seconds or less, then audition and tune the layers by ear. Desktop SonicForge can also match imported files and direct media URLs. YouTube watch-page URLs are unsupported.
 - Save settings to the current browser's IndexedDB. Project data stays with that browser profile and site origin. Clearing site data removes the library, so keep a project ZIP for work you want to retain.
 - **Export** bundles Web Audio JavaScript or Android one-shot WAV files. For Ogg and Android loop stems, transfer the project to the desktop edition.
 - **Project ZIP** includes the patch and saved settings. Check **Include reference audio** if you want the reference to travel with the project. Use **Import project** in the desktop studio to add it to the library that MCP reads. Only import project ZIPs with code you trust.

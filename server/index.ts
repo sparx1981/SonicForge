@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { z } from 'zod';
 import { maxInputBytes } from './audio.js';
-import { exportProject, importProject, createFromPreset, saveSettings, exportPatch, getReferenceAnalysis, ingestReference, listPatches, renderAndCompare } from './engine.js';
+import { autoMatch, exportProject, importProject, createFromPreset, saveSettings, exportPatch, getReferenceAnalysis, ingestReference, listPatches, renderAndCompare } from './engine.js';
 import { presets } from './presets.js';
 import { hostedConfig, initializeHostedData, installHostedAccess } from './hosted.js';
 import { studioRoutes } from './studio.js';
@@ -16,7 +16,7 @@ import { automation, initialParams, mode, patchId, target, variations } from './
 const app = express();
 const port = Number(process.env.PORT ?? 3000);
 let listeningPort = port;
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: maxInputBytes, files: 1, fields: 5 } });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: maxInputBytes, files: 1, fields: 6 } });
 
 const hosted = hostedConfig();
 app.get('/healthz', (_req, res) => { res.json({ status: 'ok' }); });
@@ -49,20 +49,25 @@ app.get('/api/patches/:id/analysis', async (req, res) => {
 });
 app.post('/api/patches/:id/reference', upload.single('file'), async (req, res) => {
   const id = patchId.parse(req.params.id);
-  const input = z.object({ mode, url: z.url({ protocol: /^https?$/ }).optional() }).parse(req.body);
+  const input = z.object({
+    mode, url: z.url({ protocol: /^https?$/ }).optional(),
+    start: z.coerce.number().min(0).max(3600).optional(),
+    length: z.coerce.number().min(0.05).max(30).optional(),
+  }).parse(req.body);
+  const segment = input.length === undefined ? undefined : { start: input.start ?? 0, length: input.length };
   if (Boolean(input.url) === Boolean(req.file)) {
     res.status(400).json({ error: 'Supply either a file or a URL.' });
     return;
   }
   if (input.url) {
-    res.json(await ingestReference(id, input.mode, input.url));
+    res.json(await ingestReference(id, input.mode, input.url, segment));
     return;
   }
   const folder = await mkdtemp(join(tmpdir(), 'sonicforge-upload-'));
   try {
     const file = join(folder, 'upload');
     await writeFile(file, req.file!.buffer);
-    res.json(await ingestReference(id, input.mode, file));
+    res.json(await ingestReference(id, input.mode, file, segment));
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
@@ -78,6 +83,9 @@ app.get('/api/patches/:id/project', async (req, res) => {
   const id = patchId.parse(req.params.id);
   const archive = await exportProject(id, req.query.reference === '1');
   res.set('Cache-Control', 'private, no-store').attachment(`${id}.sonicforge.zip`).send(Buffer.from(archive));
+});
+app.post('/api/patches/:id/match', async (req, res) => {
+  res.status(201).json(await autoMatch(patchId.parse(req.params.id)));
 });
 app.post('/api/patches/:id/compare', async (req, res) => {
   const input = z.object({ automation, initialParams }).parse(req.body ?? {});

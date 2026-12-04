@@ -5,6 +5,8 @@ export const metadata: Patch['metadata'] = {
   params: [
     { id: 'rpm', label: 'Engine speed', min: 750, max: 6500, default: 1400, unit: 'RPM', control: 'xy-x' },
     { id: 'load', label: 'Load', min: 0, max: 1, default: 0.3, control: 'xy-y' },
+    { id: 'tone', label: 'Tone', min: 0.45, max: 2.6, default: 1, step: 0.01 },
+    { id: 'roughness', label: 'Roughness', min: 0, max: 1, default: 0.2, step: 0.01 },
   ],
 };
 
@@ -31,9 +33,13 @@ export const createSound: Patch['createSound'] = (ctx, destination, initial = {}
 
   let rpm = initial.rpm ?? 1400;
   let load = initial.load ?? 0.3;
+  let tone = initial.tone ?? 1;
+  let roughness = initial.roughness ?? 0.2;
   function update(time: number, ramp: number) {
     voices.forEach(voice => voice.frequency.setTargetAtTime(rpm / 15, time, ramp));
-    filter.frequency.setTargetAtTime(140 + rpm * (0.27 + 0.31 * load), time, ramp);
+    filter.frequency.setTargetAtTime((140 + rpm * (0.27 + 0.31 * load)) * tone, time, ramp);
+    drive.gain.setTargetAtTime(0.3 + roughness * 0.75, time, ramp);
+    voices.forEach((voice, i) => voice.detune.setTargetAtTime((i === 0 ? -1 : 1) * roughness * 10, time, ramp));
     level.gain.setTargetAtTime(0.18 + 0.34 * load, time, ramp);
   }
   return {
@@ -52,6 +58,8 @@ export const createSound: Patch['createSound'] = (ctx, destination, initial = {}
     setParam(id, value, rampSec = 0.03) {
       if (id === 'rpm') rpm = value;
       if (id === 'load') load = value;
+      if (id === 'tone') tone = value;
+      if (id === 'roughness') roughness = value;
       update(ctx.currentTime, Math.max(0.001, rampSec / 3));
     },
   };

@@ -127,6 +127,9 @@ export function ImportDialog({ existing, presetOnly = false, onClose, onSaved }:
   }, [existing, presetOnly]);
   const [file, setFile] = useState<File | null>(null);
   const [url, setUrl] = useState('');
+  const [trim, setTrim] = useState(false);
+  const [start, setStart] = useState('0');
+  const [length, setLength] = useState('10');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function submit(event: FormEvent) {
@@ -137,7 +140,7 @@ export function ImportDialog({ existing, presetOnly = false, onClose, onSaved }:
     setError('');
     try {
       if (kind === 'preset') await createPreset(id.trim(), preset);
-      else await ingest(id.trim(), mode, source);
+      else await ingest(id.trim(), mode, source, trim ? { start: Number(start), length: Number(length) } : undefined);
       onSaved(id.trim());
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -156,16 +159,30 @@ export function ImportDialog({ existing, presetOnly = false, onClose, onSaved }:
       </>}
       {!presetOnly && <div className="segment" aria-label="Sound source">
         {!existing && <button type="button" aria-pressed={kind === 'preset'} onClick={() => setKind('preset')}><SlidersHorizontal /> Preset</button>}
-        <button type="button" aria-pressed={kind === 'file'} onClick={() => setKind('file')}><FileAudio /> Audio file</button>
+        <button type="button" aria-pressed={kind === 'file'} onClick={() => setKind('file')}><FileAudio /> Audio or video</button>
         {!browserMode && <button type="button" aria-pressed={kind === 'url'} onClick={() => setKind('url')}><Link2 /> URL</button>}
       </div>}
       {kind === 'preset' ? <label>Sound preset<select value={preset} onChange={event => setPreset(event.target.value)}>
         {presets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select></label> : kind === 'file' ? <label>Reference audio<input type="file" accept=".wav,.mp3,.ogg,audio/wav,audio/mpeg,audio/ogg"
-        onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>
+      </select></label> : kind === 'file' ? <label>Reference audio or video<input type="file" accept=".wav,.mp3,.ogg,.mp4,.mov,.webm,audio/*,video/*"
+        onChange={event => {
+          const selected = event.target.files?.[0] ?? null;
+          setFile(selected);
+          if (selected && (selected.type.startsWith('video/') || /\.(mp4|mov|webm)$/i.test(selected.name))) setTrim(true);
+        }} /></label>
         : <label>Public audio URL<input type="url" value={url} placeholder="https://example.com/sound.wav"
           onChange={event => setUrl(event.target.value)} required /></label>}
-      {kind !== 'preset' && <p className="quiet">WAV, MP3, or Ogg. Up to 30 seconds and 32 MiB.</p>}
+      {kind !== 'preset' && <>
+        <label className="check-label"><input type="checkbox" checked={trim} onChange={event => setTrim(event.target.checked)} /> Use a segment</label>
+        {trim && <div className="segment-fields">
+          <label>Start (seconds)<input type="number" required min="0" max="3600" step="0.01" value={start}
+            onChange={event => setStart(event.target.value)} /></label>
+          <label>Length (seconds)<input type="number" required min="0.05" max="30" step="0.01" value={length}
+            onChange={event => setLength(event.target.value)} /></label>
+        </div>}
+        <p className="quiet">Audio files and video clips up to 32 MiB. Auto Match works on segments of 10 seconds or less.
+          {browserMode ? ' Video support depends on your browser’s audio codecs.' : ' URL import requires a direct media file.'}</p>
+      </>}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="dialog-actions">
         <button type="button" className="button" onClick={onClose}>Cancel</button>

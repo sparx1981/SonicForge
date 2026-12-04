@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import type { ReferenceSegment } from '../shared/pcm.js';
+import { matchId, matchedSource, matchReference } from '../shared/auto-match.js';
 import { settingsFor } from '../shared/parameters.js';
 import { packProject, unpackProject } from '../shared/project.js';
 import { zipSync } from 'fflate';
@@ -265,7 +267,7 @@ export async function listPatches() {
   return library.filter(patch => patch !== null);
 }
 
-export function ingestReference(id: string, mode: SoundMode, source: string) {
+export function ingestReference(id: string, mode: SoundMode, source: string, segment?: ReferenceSegment) {
   const folder = patchFolder(id);
   return serialize(id, async () => {
     const temp = await mkdtemp(join(tmpdir(), 'sonicforge-'));
@@ -282,7 +284,7 @@ export function ingestReference(id: string, mode: SoundMode, source: string) {
       }
       const info = await stat(input);
       if (!info.isFile() || info.size > maxInputBytes) throw new Error('Provide an audio file no larger than 32 MiB.');
-      const pcm = normalize(await decode(input));
+      const pcm = normalize(await decode(input, segment));
       const reference = join(folder, 'reference.wav');
       const analysis = analyze(pcm);
       await mkdir(folder, { recursive: true });
@@ -348,6 +350,36 @@ export function renderAndCompare(id: string, automation?: AutomationPoint[], ini
     await atomicWrite(preview, wav(pcm));
     await atomicWrite(join(folder, 'comparison.json'), json(result));
     return result;
+  });
+}
+
+export function autoMatch(id: string) {
+  return serialize(id, async () => {
+    const folder = patchFolder(id);
+    const reference = await referenceFile(folder);
+    if (!reference) throw new Error('Add a reference before matching.');
+    const analysis = await readReference(folder);
+    const metaFile = join(folder, 'meta.json');
+    const info = await exists(metaFile) ? await readJson(metaFile) : (await loadPatch(id)).metadata;
+    const result = await matchReference(analysis, info.mode, render);
+    const ids = new Set(await readdir(patches));
+    const nextId = matchId(id, candidate => ids.has(candidate));
+    const metadata = { ...result.metadata, id: nextId, name: `${String(info.name).slice(0, 140)} · Match` };
+    const template = await readFile(join(root, 'shared', 'match-synth.js'), 'utf8');
+    const target = patchFolder(nextId);
+    const staging = await mkdtemp(join(patches, '.match-'));
+    try {
+      await writeFile(join(staging, 'patch.ts'), '// @ts-nocheck\n' + matchedSource(metadata, template));
+      await writeFile(join(staging, 'meta.json'), json({ id: nextId, name: metadata.name, mode: metadata.mode }));
+      await writeFile(join(staging, 'reference.wav'), await readFile(reference));
+      await writeFile(join(staging, 'analysis.json'), json(analysis));
+      await writeFile(join(staging, 'preview.wav'), wav(result.pcm));
+      await writeFile(join(staging, 'comparison.json'), json(result.comparison));
+      await rename(staging, target);
+      return { id: nextId };
+    } finally {
+      await rm(staging, { recursive: true, force: true });
+    }
   });
 }
 

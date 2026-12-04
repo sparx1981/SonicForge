@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -40,7 +40,7 @@ test('browser storage and ZIP handoff work without a hosted API', { timeout: 600
     });
     await page.goto(studioURL);
     await page.locator('.library').getByRole('button', { name: 'New sound' }).click();
-    await page.getByRole('button', { name: 'Audio file' }).click();
+    await page.getByRole('button', { name: 'Audio or video' }).click();
     await page.getByLabel('Patch ID').fill('browser-kick');
     await page.getByLabel('Reference audio').setInputFiles('patches/kick-ball/demo.wav');
     await page.getByRole('button', { name: 'Analyze reference' }).click();
@@ -141,6 +141,37 @@ test('browser storage and ZIP handoff work without a hosted API', { timeout: 600
     await page.getByRole('heading', { name: 'Refined Kick' }).waitFor();
     await page.getByRole('slider', { name: 'Intensity' }).waitFor();
     assert.equal(await intensity.inputValue(), '0.55');
+
+    const match = await fetch(desktopURL + '/api/patches/browser-kick/match', { method: 'POST' });
+    assert.equal(match.status, 201, await match.clone().text());
+    const { id: matchId } = await match.json();
+    assert.equal(matchId, 'browser-kick-match');
+    const matched = await (await fetch(desktopURL + '/api/patches/browser-kick-match/studio')).json();
+    assert.ok(matched.metadata.params.length >= 8);
+    assert.ok(matched.comparison.score > 35);
+    assert.equal(matched.patchError, undefined);
+
+    const clip = join(dir, 'tone-clip.webm');
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=64x64:r=12',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-t', '1', '-c:v', 'libvpx', '-c:a', 'libopus', clip]);
+    await page.locator('.library').getByRole('button', { name: 'New sound' }).click();
+    await page.getByRole('button', { name: 'Audio or video' }).click();
+    await page.getByLabel('Patch ID').fill('video-tone');
+    await page.getByLabel('Reference audio').setInputFiles(clip);
+    await page.getByLabel('Start (seconds)', { exact: true }).fill('0.2');
+    await page.getByLabel('Length (seconds)', { exact: true }).fill('0.4');
+    await page.getByRole('button', { name: 'Analyze reference' }).click();
+    await page.getByRole('heading', { name: 'video-tone', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Match sound' }).click();
+    await page.getByRole('heading', { name: 'video-tone · Match' }).waitFor();
+    await page.getByRole('meter', { name: 'Match score' }).waitFor();
+    const score = Number(await page.getByRole('meter', { name: 'Match score' }).getAttribute('aria-valuenow'));
+    assert.ok(score > 35, `Unexpected browser match score ${score}`);
+    for (const label of ['Body pitch', 'Tonal body', 'Metallic ring', 'Transient click', 'Noise layer', 'Attack', 'Decay']) {
+      await page.getByRole('slider', { name: label, exact: true }).waitFor();
+    }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(blocked, []);
   } finally {
     await client.close();
     await browser?.close();

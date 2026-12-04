@@ -10,6 +10,7 @@ import ipaddr from 'ipaddr.js';
 import { ProxyAgent } from 'proxy-agent';
 import type { PCM } from './types.js';
 
+import type { ReferenceSegment } from '../shared/pcm.js';
 import { maxDurationSec, maxInputBytes, sampleRate, wavBytes } from '../shared/pcm.js';
 
 export { maxDurationSec, maxInputBytes, normalize, sampleRate } from '../shared/pcm.js';
@@ -59,10 +60,11 @@ export async function download(source: string, target: string, signal = AbortSig
   }
 }
 
-export async function decode(path: string): Promise<PCM> {
+export async function decode(path: string, segment?: ReferenceSegment): Promise<PCM> {
   const { stdout } = await ffmpeg([
-    '-protocol_whitelist', 'file', '-format_whitelist', 'wav,mp3,ogg', '-i', path,
-    '-map', '0:a:0', '-t', String(maxDurationSec + 0.01), '-ar', String(sampleRate),
+    '-protocol_whitelist', 'file', '-format_whitelist', 'wav,mp3,ogg,mov,matroska,webm',
+    ...(segment ? ['-ss', String(segment.start)] : []), '-i', path,
+    '-map', '0:a:0', '-t', String(segment?.length ?? maxDurationSec + 0.01), '-ar', String(sampleRate),
     '-ac', '2', '-f', 'f32le', 'pipe:1',
   ]);
   const frames = stdout.length / 8;

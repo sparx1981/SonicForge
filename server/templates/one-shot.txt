@@ -5,6 +5,8 @@ export const metadata: Patch['metadata'] = {
   params: [
     { id: 'intensity', label: 'Intensity', min: 0, max: 1, default: 0.75 },
     { id: 'pitch', label: 'Pitch', min: 0.65, max: 1.65, default: 1, step: 0.01 },
+    { id: 'attack', label: 'Attack', min: 0.5, max: 1.8, default: 1, step: 0.01 },
+    { id: 'decay', label: 'Decay', min: 0.4, max: 1, default: 1, step: 0.01 },
   ],
 };
 
@@ -15,12 +17,14 @@ export const createSound: Patch['createSound'] = (ctx, destination, initial = {}
   output.gain.value = initial.intensity ?? 0.75;
   output.connect(destination);
   let pitch = initial.pitch ?? 1;
+  let attackScale = initial.attack ?? 1;
+  let decay = initial.decay ?? 1;
   let filter: BiquadFilterNode | undefined;
   const tones: { node: OscillatorNode; hz: number }[] = [];
   function envelope(time: number, attack: number, length: number, level: number) {
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0, time);
-    gain.gain.linearRampToValueAtTime(level, time + attack);
+    gain.gain.linearRampToValueAtTime(level, time + Math.min(length * 0.65, Math.max(0.002, attack * attackScale)));
     gain.gain.exponentialRampToValueAtTime(0.0001, time + length);
     gain.connect(output);
     return gain;
@@ -28,7 +32,7 @@ export const createSound: Patch['createSound'] = (ctx, destination, initial = {}
   return {
     start(time = ctx.currentTime) {
       if (kind === 'whoosh' || kind === 'ui-click') {
-        const length = kind === 'whoosh' ? 0.46 : 0.024;
+        const length = (kind === 'whoosh' ? 0.46 : 0.024) * decay;
         const noise = ctx.createBufferSource();
         noise.buffer = ctx.createBuffer(1, Math.ceil(length * ctx.sampleRate), ctx.sampleRate);
         let seed = 542;
@@ -50,7 +54,7 @@ export const createSound: Patch['createSound'] = (ctx, destination, initial = {}
         const frequencies = kind === 'pickup' ? [660, 990, 1320] : [1600];
         frequencies.forEach((hz, index) => {
           const at = time + index * 0.045;
-          const length = kind === 'pickup' ? 0.24 : 0.032;
+          const length = (kind === 'pickup' ? 0.24 : 0.032) * decay;
           const node = ctx.createOscillator();
           node.frequency.value = hz * pitch;
           node.connect(envelope(at, 0.004, length, kind === 'pickup' ? 0.32 : 0.46));
@@ -66,6 +70,8 @@ export const createSound: Patch['createSound'] = (ctx, destination, initial = {}
     setParam(id, value, rampSec = 0.03) {
       const at = ctx.currentTime;
       const ramp = Math.max(0.001, rampSec / 3);
+      if (id === 'attack') attackScale = value;
+      if (id === 'decay') decay = value;
       if (id === 'intensity') output.gain.setTargetAtTime(value, at, ramp);
       if (id === 'pitch') {
         pitch = value;
